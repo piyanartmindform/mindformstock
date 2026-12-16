@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { isWarrantyActive } from "@/lib/utils";
 import { notFound } from "next/navigation";
 
@@ -54,12 +54,9 @@ const COPY = {
 } as const;
 
 async function getQRCode(code: string) {
-  const supabase = createClient();
-  const { data } = await supabase
-    .from("qr_codes_mf")
-    .select("*, products_mf(name, model, brand)")
-    .eq("code", code.toUpperCase())
-    .single();
+  // Server-only: service-role call to a minimal-field RPC (no customer/project/notes; not callable with the public anon key).
+  const supabase = createAdminClient();
+  const { data } = await supabase.rpc("get_public_warranty", { p_code: code });
   return data;
 }
 
