@@ -1,270 +1,111 @@
 # CLAUDE.md — MINDFORM Stock & Warranty Management System
 
-## Project Overview
+@AGENTS.md
 
-ระบบจัดการสต็อกสินค้าของบริษัท **MINDFORM** สำหรับสินค้านำเข้าจากต่างประเทศ ที่รับมาปรับปรุง/ประกอบให้สมบูรณ์แล้วขายต่อ ครอบคลุมทั้ง spare parts, ชิ้นส่วนขนาดใหญ่ และโครงสร้างเฟอร์นิเจอร์ (เช่น โต๊ะทำงาน) พร้อมระบบรับประกันสินค้าผ่าน QR Code
+Read and follow AGENTS.md before making any changes. It is the shared, authoritative development, security, and release policy for Claude Code and Codex. This file provides product and design context; do not treat old SQL, example schemas, or historical MVP plans as instructions to change the live system.
 
-**Brand color:** `#2B9ED4` (MINDFORM Blue)
+## Project overview
 
----
+ระบบจัดการสต็อกสินค้าของบริษัท **MINDFORM** สำหรับสินค้านำเข้าจากต่างประเทศ ที่รับมาปรับปรุง/ประกอบให้สมบูรณ์แล้วขายต่อ ครอบคลุม spare parts, ชิ้นส่วนขนาดใหญ่ และโครงสร้างเฟอร์นิเจอร์ เช่น โต๊ะทำงาน พร้อมระบบรับประกันผ่าน QR Code และเอกสารจัดส่ง
 
-## Tech Stack
+**Brand color:** #2B9ED4 (MINDFORM Blue). รูปแบบ modern, clean, balanced และ reliable.
 
-| Layer | Technology | เหตุผล |
-|---|---|---|
-| Frontend | **Next.js 14** (App Router) | SSR + React, integrate กับ Supabase ได้ดี, deploy บน Vercel ง่าย |
-| Backend/DB | **Supabase** (shared project กับ project เดิม) | ใช้ schema แยก `inventory_mf` ไม่กระทบ tables เดิม |
-| Styling | **Tailwind CSS** | เร็ว ยืดหยุ่น |
-| QR Code | **qrcode** (npm) | generate QR บน server-side |
-| Deploy | **Vercel** | integrate กับ Next.js native |
-| Language | **TypeScript** | type safety ลด bug |
+## Current architecture (post-migration)
 
----
-
-## UX/UI — Mobile-First Design
-
-> **หลักการ:** Staff ใช้งานในโกดัง/หน้างาน มือถือคือ primary device — ทุก UI ต้องใช้ได้ดีด้วยนิ้วโป้ง
-
-### Layout & Navigation
-- **Bottom Navigation Bar** สำหรับ Staff (ไม่ใช้ sidebar): Dashboard / Stock In / Stock Out / สแกน QR
-- Admin ใช้ Sidebar แบบ collapsible บน tablet/desktop เท่านั้น
-- ไม่มี hover state เป็น primary interaction — ใช้ tap แทนทั้งหมด
-
-### Touch & Interaction
-- ปุ่มทุกปุ่ม minimum height **48px** (touch target มาตรฐาน)
-- Form input ขนาดใหญ่ ไม่แน่นเกินไป — spacing넉넉
-- ใช้ **native select / date picker** บนมือถือ ไม่ custom dropdown ที่ซับซ้อน
-- Action หลักของแต่ละหน้า (เช่น "บันทึกรับเข้า") เป็น **Full-width button ลอยด้านล่าง** (sticky bottom CTA)
-
-### Forms (Stock In / Stock Out)
-- แสดงทีละ step ถ้า field เยอะ (wizard-style บนมือถือ)
-- ใช้ numeric keyboard อัตโนมัติสำหรับช่องจำนวน (`inputMode="numeric"`)
-- Autocomplete ชื่อลูกค้า / โปรเจค จาก history ที่เคยบันทึก
-
-### Dashboard
-- Card-based layout — 1 column บนมือถือ, 2-3 column บน tablet/desktop
-- Low stock alert แสดงเด่นด้านบนสุด (banner หรือ badge สีแดง)
-- ตัวเลข stock ขนาดใหญ่อ่านง่ายจากระยะ
-
-### QR & Warranty
-- หน้า print QR label ออกแบบให้ **preview บนมือถือ** ก่อน print ได้
-- หน้า public warranty (`/warranty/[id]`) — mobile-only design เต็มจอ แสดง status ชัดเจน (สีเขียว = ยังมีประกัน / สีแดง = หมดแล้ว)
-- QR code ขนาดใหญ่พอสแกนง่าย ไม่ต่ำกว่า 200×200px บนหน้า print
-
-### Typography & Color
-- Font size body ไม่ต่ำกว่า **16px** (ป้องกัน iOS zoom อัตโนมัติ)
-- Primary: `#2B9ED4` (MINDFORM Blue)
-- Success: `#22C55E` / Warning: `#F59E0B` / Danger: `#EF4444`
-- ใช้ contrast ratio ≥ 4.5:1 ทุกข้อความบน background
-
-### Tailwind Breakpoint Strategy
-```
-default (mobile-first) → sm:640px → md:768px (tablet) → lg:1024px (desktop)
-ออกแบบ default = มือถือ แล้วค่อย override ขึ้นไป
-```
-
----
-
-## User Roles & Permissions
-
-| Role | สิ่งที่ทำได้ |
+| Layer | Technology |
 |---|---|
-| **Admin** | ทุกอย่าง: จัดการสินค้า, ดู/แก้ไข stock, สร้าง QR, ดู report, จัดการ user |
-| **Staff** | รับสินค้าเข้า, บันทึกขายออก, สร้าง QR warranty, ดู stock |
-| **Customer** | สแกน QR เพื่อดูข้อมูลสินค้าและสถานะประกัน (ไม่ต้อง login) |
+| Frontend | Next.js App Router / React / TypeScript (verify version in package.json) |
+| Backend/DB/Auth/Storage | Dedicated MINDFORM Supabase project, not shared with WMSPRO |
+| Styling | Tailwind CSS |
+| QR | qrcode and existing QR scanning components |
+| Deploy | Vercel mindformstock; production: https://mindformstock.vercel.app |
 
----
+- Repository: piyanartmindform/mindformstock. Application source is under src/; SQL under supabase/ and historical schema files at root. Use actual route files and existing implementations, not an old proposed page tree.
+- Supabase project ref: bttgvxzbggexjazgyuhy. Tables retain existing public schema and names (including *_mf and mf_authorized_users). Do not create a new inventory_mf schema or rename existing tables as part of unrelated work.
+- Environment variable names: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY (server only), NEXT_PUBLIC_APP_URL. Never include real values of credentials in documentation or code.
+- Use the existing @supabase/ssr pattern with Next.js App Router. See AGENTS.md for OAuth, RLS, secrets, and deployment restrictions.
 
-## Core Features
+## UX/UI — Mobile-first design
 
-### 1. จัดการสินค้า (Product Catalog)
-- เพิ่ม/แก้ไข/ลบประเภทสินค้า (ชื่อสินค้า, รุ่น, ยี่ห้อ, หมวดหมู่)
-- หมวดหมู่: Spare Parts / ชิ้นส่วนใหญ่ / โครงสร้างเฟอร์นิเจอร์
-- กำหนด **minimum stock level** ต่อสินค้า (จุดสั่งซื้อ)
-- ระบุระยะเวลาประกัน default ต่อสินค้า (เช่น 1 ปี)
+> Staff ใช้งานในโกดัง/หน้างาน มือถือคือ primary device — ทุก UI ต้องใช้งานด้วยนิ้วโป้งได้ดี รักษาความสอดคล้องของทั้งระบบ
 
-### 2. รับสินค้าเข้า (Stock In)
-- บันทึก: สินค้า, จำนวน, วันที่รับ, แหล่งที่มา (ประเทศ/ซัพพลายเออร์), หมายเหตุ
-- ยังไม่ต้องระบุ serial ตอนรับเข้า — track แค่จำนวน
-- ประวัติการรับเข้าดูย้อนหลังได้
+### Layout & navigation
+- Bottom navigation for staff: Dashboard / Stock In / Stock Out / QR scanning, following actual existing routes.
+- Admin sidebar collapsible on tablet/desktop; no essential interaction requires hover.
+- Dashboard: card layout, one column on mobile and two to three on larger screens. Show low-stock alerts prominently and inventory figures legibly.
 
-### 3. บันทึกขายออก (Stock Out)
-- บันทึก: สินค้า, จำนวน, วันที่ขาย, **ชื่อลูกค้า**, **ชื่อโปรเจค**, ราคา (optional), หมายเหตุ
-- ลดจำนวน stock อัตโนมัติ
-- เชื่อมกับการสร้าง QR warranty ทันทีหลังบันทึก
-- ดูประวัติการขายย้อนหลังได้ กรองตาม: ลูกค้า, โปรเจค, วันที่, ประเภทสินค้า
+### Touch & forms
+- Aim for 48px minimum tap targets, generous spacing, clear labels and mobile-friendly input sizes.
+- Prefer native select/date picker where appropriate; avoid complicated dropdowns on mobile. Use a sticky full-width primary CTA when appropriate (e.g. บันทึกรับเข้า).
+- Split long forms into simple steps only if useful. Use numeric input mode for quantities; reuse existing customer/project selection patterns and validation.
+- Preserve data relationships across screens; do not fix a single view in isolation if related documents, stock summaries, or reports would become inconsistent.
 
-### 4. QR Code Warranty
-- สร้าง QR Code **เมื่อขายออกเท่านั้น** (ชิ้นต่อชิ้น)
-- แต่ละ QR มี unique ID ผูกกับการขายนั้น
-- **หน้า public (ไม่ต้อง login)** เมื่อสแกน QR แสดง:
-  - ชื่อสินค้า + รุ่น
-  - วันที่ซื้อ
-  - วันหมดประกัน
-  - ชื่อลูกค้า / โปรเจค
-  - สถานะประกัน (ยังมีอยู่ / หมดแล้ว)
-- Print QR เป็น label สำหรับแปะสินค้าได้ (PDF หรือ print-friendly page)
+### Typography, accessibility & responsiveness
+- Body text typically 16px or more on mobile. Use accessible contrast (target 4.5:1 for normal text).
+- Primary #2B9ED4, success #22C55E, warning #F59E0B, danger #EF4444; status must not rely on color alone.
+- Mobile-first breakpoints: default, sm:640px, md:768px, lg:1024px; follow existing Tailwind config.
+- Maintain MINDFORM logo, consistent hierarchy, clear action/state feedback, and compact but readable layouts.
 
-### 5. แจ้งเตือน Low Stock
-- แสดง warning เมื่อ stock ต่ำกว่า minimum level ที่กำหนด
-- Dashboard แสดงรายการสินค้าที่ใกล้หมด
-- (Phase 2) ส่ง email/notification แจ้งเตือน
+### QR, warranty & print
+- Mobile-first public warranty screen, with clear warranty status. Keep its privacy boundary in AGENTS.md: only approved minimal product/warranty fields, never customer/project/notes.
+- QR identifiers and live links must remain stable. Use production domain for live labels; do not silently regenerate or invalidate labels already in use. Match the identifier format implemented in current code.
+- Labels must preview on mobile and scan reliably (aim for a clear QR of at least 200×200px on the print preview where practical). Use print CSS to hide navigation and preserve labels, essential text and MINDFORM branding.
+- Delivery document/work order print and PDF previews must keep customer information restricted, print layout legible, Thai/English behavior consistent, and existing document numbering/order intact.
 
-### 6. Dashboard & Reports
-- Stock summary: ของทั้งหมดในระบบ, จำนวนคงเหลือ, สินค้า low stock
-- ประวัติ stock in/out ย้อนหลัง
-- กรองตาม: ช่วงเวลา, ประเภทสินค้า, ลูกค้า, โปรเจค
-- Export CSV (Phase 2)
+## Product & business rules
 
----
+- Roles: authorized Admin and Staff use the existing role checks; customers may access only the public minimal warranty view without login. Actual enforced permissions are authoritative. Do not grant permissions based only on UI or a Google sign-in.
+- Product catalog: categories (spare parts, large parts, furniture structures), products/models, multiple images where supported, units, minimum stock, warranty defaults, active status, and history.
+- Stock in: record quantity, date, source/supplier, notes and history. Stock out: record quantity, date, customer/project, other permitted fields, and history. Keep expected movements, confirmed movements and conversions distinct. Do not double-count planned stock, confirmation, or QR registration.
+- Preserve existing stock accounting logic and invariants. QR generation alone must not reduce stock; confirm inventory movement through the current stock-out/conversion flow. Verify changes against actual transaction functions/triggers and reports before altering stock calculations.
+- QR/warranty: support existing batch printing, registration, QR lookup, transaction associations and warranty behavior. Do not impose the legacy MVP assumption that QR can be created only after sale. Preserve current ID formats, unique identifiers, non-warranty cases, purchase/expiry dates and historical records.
+- Low stock: current stock at or below configured minimum is a warning; use the implemented calculation consistently. Dashboard and reports should reflect the same validated data.
+- Customer, delivery rounds, delivery items/links and documents: keep existing relationships, sort order, document numbering and PDF/print features consistent. Keep customer/project data in authorized internal views, not public warranty responses.
+- Prefer soft deletion/inactive flags where supported to preserve history. Do not delete historical stock, warranty, delivery, or auth records without a reviewed migration and explicit approval.
+- Any new notification, CSV/export, or other feature should be based on the owner's request and verified current implementation, not inferred from old roadmap checkboxes.
 
-## Database Schema (Supabase — schema: `public`)
+## Workflow for Claude Code
 
-> ใช้ Supabase project เดิม schema `public` เดิม แต่ต่อท้ายชื่อ table ทุกตัวด้วย `_mf` เพื่อแยกออกจาก tables ของ project อื่น
+Follow the branch → checks → PR → Vercel Preview → owner approval → Production verification process in AGENTS.md. No direct push to main or production deployment before approval. Do not connect to WMSPRO for development. Do not use Preview to write test records into Production. Report actual checks and limitations honestly; never claim an untested feature passed.
 
-```sql
--- ประเภท/หมวดหมู่สินค้า
-categories_mf (
-  id, name, description, created_at
-)
 
--- สินค้า (catalog)
-products_mf (
-  id, category_id, name, model, brand,
-  description, unit,          -- หน่วย: ชิ้น, ชุด, อัน
-  min_stock_level,            -- จุดสั่งซื้อ
-  default_warranty_months,    -- ระยะประกัน default
-  current_stock,              -- จำนวนคงเหลือ (computed หรือ maintained)
-  created_at, updated_at
-)
+## Flow-first development — understand the work before designing screens
 
--- รับสินค้าเข้า
-stock_in_mf (
-  id, product_id, quantity,
-  received_date, supplier, source_country,
-  notes, created_by, created_at
-)
+**หลักสำคัญ:** ออกแบบจากงานที่ผู้ใช้ต้องทำให้สำเร็จ ไม่ใช่เริ่มจากการจัดหน้าตาหรือเพิ่มเมนู ระบบต้องใช้งานง่าย เรียนรู้ได้เร็ว ลดงานซ้ำ และเดินต่อได้โดยไม่ต้องเดาว่าจะกดอะไร
 
--- ขายสินค้าออก
-stock_out_mf (
-  id, product_id, quantity,
-  sold_date, customer_name, project_name,
-  price, notes, created_by, created_at
-)
+### 1. Map the whole workflow
 
--- QR / warranty record (ต่อชิ้นที่ขายออก)
-warranty_items_mf (
-  id,                         -- UUID → ใช้เป็น QR payload
-  stock_out_id,               -- อ้างอิง transaction การขาย
-  product_id,
-  customer_name, project_name,
-  purchase_date,
-  warranty_expires_at,
-  qr_code_url,                -- URL ที่ generate ไว้
-  created_at
-)
+- Identify the user's role, context (warehouse/office/mobile), trigger, goal, required information, decisions, permissions and desired output. Read the existing implementation and actual business rules first.
+- Sketch the current and proposed flow: entry point → inputs → validation → confirmation → saved status/result → next action. Identify avoidable clicks, duplicate input, backtracking, missing status/feedback, and failure/recovery paths.
+- Review the related screens and records together rather than editing a single screen. Use the same data source, terminology, statuses, quantities and business rules throughout. Do not introduce new steps or change the established business process or permissions without the owner's approval.
+- Before significant UI or workflow changes, explain the problem, proposed journey, affected modules, and design rationale. Show a simple flow diagram or screen sketch if useful; keep the scope focused.
 
--- Users (ใช้ Supabase Auth ร่วมกับ project เดิม)
-profiles_mf (
-  id,                         -- ตรงกับ auth.users.id
-  role,                       -- admin | staff
-  full_name, created_at
-)
-```
+### 2. Review these connected journeys whenever they are affected
 
----
+| Workflow | End-to-end points to inspect (verify the actual implementation) |
+|---|---|
+| Stock in | Product/category → expected receipt if used → actual receipt → stock balance/history/dashboard |
+| Stock out | Product and available stock → customer/project and expected withdrawal if used → confirmed movement → stock balance/history → linked QR/warranty/delivery where applicable |
+| Conversion | Input/consumed items → output, leftover and taken items → updated balances and history |
+| QR & warranty | Existing QR/batch generation or selection → label preview/print → registration or association → internal lookup/status → minimal public warranty result |
+| Customer & delivery | Customer/project and branch as applicable → delivery round and items → checks/status, work order, prep sheet and delivery note → print/PDF/history |
+| Overview & reports | Verified transaction data → shared totals/status → filters and drill-down → related records; prevent inconsistent counts |
 
-## Page Structure (Next.js App Router)
+This is a review map, not a new prescribed sequence. Respect existing optional steps, status transitions, schema, and user-approved business rules. Avoid coupling independent operations unnecessarily.
 
-```
-app/
-├── (auth)/
-│   └── login/                  # หน้า login
-├── (dashboard)/
-│   ├── layout.tsx              # sidebar + auth guard
-│   ├── page.tsx                # Dashboard / Overview
-│   ├── products/
-│   │   ├── page.tsx            # รายการสินค้าทั้งหมด
-│   │   └── [id]/page.tsx       # รายละเอียดสินค้า + stock history
-│   ├── stock-in/
-│   │   └── page.tsx            # บันทึกรับสินค้าเข้า
-│   ├── stock-out/
-│   │   └── page.tsx            # บันทึกขายออก + trigger QR
-│   ├── warranty/
-│   │   ├── page.tsx            # รายการ warranty ทั้งหมด
-│   │   └── [id]/print/page.tsx # Print QR label
-│   └── reports/
-│       └── page.tsx            # ประวัติ + export
-└── warranty/
-    └── [id]/page.tsx           # PUBLIC — ลูกค้าสแกน QR ดูข้อมูล
-```
+### 3. User-friendly information architecture and interaction
 
----
+- Organize navigation by user goals and frequent tasks, using meaningful Thai labels and consistent icons; provide English where the existing bilingual workflow needs it. Make the current section, selected item and next action obvious. Do not multiply pages or menus unnecessarily.
+- Make the primary action visually clear and consistent. Put secondary or rare actions in a predictable location. Use confirmations for consequential operations, not every harmless action.
+- Start forms with the information users already have. Reuse existing customer/product/project selections, helpful defaults, searchable lists, and sensible field order. Keep required fields visibly clear. Show inline actionable error messages, preserve entered data when validation fails, and guard against accidental repeat submissions.
+- Lists and details should support the real job: legible columns, practical filters/search/sort, clear quantities and units, meaningful status indicators, and a direct route to the relevant record or next action. Avoid redundant headings, filler badges, decorative numbering and excessive copy.
+- Show useful loading/empty/error/success states, clear completion feedback and next steps. Never show misleading success before data is saved. Keep unsaved edits and error recovery safe. Do not hide important state changes in temporary toasts alone.
+- Reuse existing shared components and design tokens (color, typography, spacing, cards, buttons, inputs, tables, dialogs); match all connected screens and document layouts. Modern, minimal, clean, professional and easy to scan. Do not introduce a new visual system for one page.
+- Design mobile-first without compromising efficient desktop work. Ensure touch targets, responsive forms, readable text, visible keyboard/focus states, accessible contrast and clear status labels. Avoid forced horizontal scrolling except when genuinely needed for a wide table; provide a useful mobile alternative. Optimize image loading and avoid unnecessary waits or requests.
 
-## QR Code Flow
+### 4. UX acceptance criteria
 
-```
-ขายสินค้า (stock out)
-    ↓
-ระบุจำนวนชิ้น (เช่น 3 ชิ้น)
-    ↓
-ระบุ warranty เดือน (ดึงค่า default หรือแก้ได้)
-    ↓
-สร้าง warranty_items record × 3 ชิ้น (UUID แต่ละชิ้น)
-    ↓
-Generate QR Code → URL: /warranty/{uuid}
-    ↓
-หน้า Print: แสดง QR + ชื่อสินค้า + วันหมดประกัน → พิมพ์แปะสินค้า
-```
-
----
-
-## Key Business Rules
-
-1. **Stock ลด** เมื่อบันทึก stock_out เท่านั้น (ไม่ลดตอน QR)
-2. **QR สร้างได้หลายชิ้น** ต่อ 1 transaction stock_out (loop ตามจำนวน)
-3. **ลูกค้าไม่ต้อง login** เพื่อดูหน้า warranty — public page
-4. **Low stock alert** = current_stock ≤ min_stock_level
-5. สินค้าบางชิ้น **ไม่มีประกัน** → warranty_months = 0, ไม่ต้องสร้าง QR
-6. **ไม่ลบข้อมูล** — ใช้ soft delete (is_active flag) เพื่อรักษา history
-
----
-
-## Development Phases
-
-### Phase 1 (MVP)
-- [ ] Auth (Supabase Auth) + role management
-- [ ] Product catalog CRUD + categories
-- [ ] Stock in / Stock out บันทึก
-- [ ] Dashboard stock summary + low stock alert
-- [ ] QR warranty generate + public page
-- [ ] Print QR label
-
-### Phase 2
-- [ ] Report / Export CSV
-- [ ] Email notification low stock
-- [ ] ค้นหา/กรอง advanced
-- [ ] รูปภาพสินค้า (Supabase Storage)
-
----
-
-## Environment Variables
-
-```env
-NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
-SUPABASE_SERVICE_ROLE_KEY=
-NEXT_PUBLIC_APP_URL=          # สำหรับสร้าง QR URL เช่น https://yourapp.vercel.app
-```
-
----
-
-## Notes for Claude
-
-- ใช้ `@supabase/ssr` สำหรับ Next.js App Router (ไม่ใช้ `@supabase/auth-helpers-nextjs` เพราะ deprecated)
-- **Table naming:** ทุก table ของ project นี้ต่อท้ายด้วย `_mf` (เช่น `products_mf`, `stock_in_mf`) — ใช้ schema `public` ปกติ ไม่ต้องสร้าง schema ใหม่
-- **RLS:** ต้อง enable RLS บนทุก `*_mf` table
-- QR Code URL format: `{NEXT_PUBLIC_APP_URL}/warranty/{warranty_item_uuid}`
-- หน้า `/warranty/[id]` ต้องเป็น public route ไม่มี auth guard
-- Print page ใช้ `@media print` CSS ซ่อน navigation แสดงแค่ QR + ข้อมูลสำคัญ + โลโก้ MINDFORM
-- `current_stock` ใน `products_mf` ควร maintain ผ่าน Supabase Function/Trigger หรือคำนวณจาก `stock_in_mf - stock_out_mf` ตอน query
+- Walk through the affected journey on mobile and desktop with realistic safe test data or read-only checks. Include the main path, missing/invalid input, loading/empty/error states, repeat submission risk and unauthorized access. Verify navigation/back behavior and preservation of user input.
+- Verify related pages reflect the same saved results/statuses and correct totals; validate QR, stock history, delivery documents and print/PDF outputs when affected.
+- Inspect the actual UI rather than only assuming a build passed: no clipped labels, unusable controls, overlapping elements, confusing navigation, inconsistent terminology or broken responsive layouts. Compare relevant before/after screenshots or previews when changing UX/UI.
+- Describe what is easier for the user, what was tested, limitations, and any material workflow changes; get owner approval before merging main or deploying Production, per AGENTS.md. Do not test destructive or stock-changing operations against live production data.
