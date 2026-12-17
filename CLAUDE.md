@@ -67,3 +67,45 @@ Read and follow AGENTS.md before making any changes. It is the shared, authorita
 ## Workflow for Claude Code
 
 Follow the branch → checks → PR → Vercel Preview → owner approval → Production verification process in AGENTS.md. No direct push to main or production deployment before approval. Do not connect to WMSPRO for development. Do not use Preview to write test records into Production. Report actual checks and limitations honestly; never claim an untested feature passed.
+
+
+## Flow-first development — understand the work before designing screens
+
+**หลักสำคัญ:** ออกแบบจากงานที่ผู้ใช้ต้องทำให้สำเร็จ ไม่ใช่เริ่มจากการจัดหน้าตาหรือเพิ่มเมนู ระบบต้องใช้งานง่าย เรียนรู้ได้เร็ว ลดงานซ้ำ และเดินต่อได้โดยไม่ต้องเดาว่าจะกดอะไร
+
+### 1. Map the whole workflow
+
+- Identify the user's role, context (warehouse/office/mobile), trigger, goal, required information, decisions, permissions and desired output. Read the existing implementation and actual business rules first.
+- Sketch the current and proposed flow: entry point → inputs → validation → confirmation → saved status/result → next action. Identify avoidable clicks, duplicate input, backtracking, missing status/feedback, and failure/recovery paths.
+- Review the related screens and records together rather than editing a single screen. Use the same data source, terminology, statuses, quantities and business rules throughout. Do not introduce new steps or change the established business process or permissions without the owner's approval.
+- Before significant UI or workflow changes, explain the problem, proposed journey, affected modules, and design rationale. Show a simple flow diagram or screen sketch if useful; keep the scope focused.
+
+### 2. Review these connected journeys whenever they are affected
+
+| Workflow | End-to-end points to inspect (verify the actual implementation) |
+|---|---|
+| Stock in | Product/category → expected receipt if used → actual receipt → stock balance/history/dashboard |
+| Stock out | Product and available stock → customer/project and expected withdrawal if used → confirmed movement → stock balance/history → linked QR/warranty/delivery where applicable |
+| Conversion | Input/consumed items → output, leftover and taken items → updated balances and history |
+| QR & warranty | Existing QR/batch generation or selection → label preview/print → registration or association → internal lookup/status → minimal public warranty result |
+| Customer & delivery | Customer/project and branch as applicable → delivery round and items → checks/status, work order, prep sheet and delivery note → print/PDF/history |
+| Overview & reports | Verified transaction data → shared totals/status → filters and drill-down → related records; prevent inconsistent counts |
+
+This is a review map, not a new prescribed sequence. Respect existing optional steps, status transitions, schema, and user-approved business rules. Avoid coupling independent operations unnecessarily.
+
+### 3. User-friendly information architecture and interaction
+
+- Organize navigation by user goals and frequent tasks, using meaningful Thai labels and consistent icons; provide English where the existing bilingual workflow needs it. Make the current section, selected item and next action obvious. Do not multiply pages or menus unnecessarily.
+- Make the primary action visually clear and consistent. Put secondary or rare actions in a predictable location. Use confirmations for consequential operations, not every harmless action.
+- Start forms with the information users already have. Reuse existing customer/product/project selections, helpful defaults, searchable lists, and sensible field order. Keep required fields visibly clear. Show inline actionable error messages, preserve entered data when validation fails, and guard against accidental repeat submissions.
+- Lists and details should support the real job: legible columns, practical filters/search/sort, clear quantities and units, meaningful status indicators, and a direct route to the relevant record or next action. Avoid redundant headings, filler badges, decorative numbering and excessive copy.
+- Show useful loading/empty/error/success states, clear completion feedback and next steps. Never show misleading success before data is saved. Keep unsaved edits and error recovery safe. Do not hide important state changes in temporary toasts alone.
+- Reuse existing shared components and design tokens (color, typography, spacing, cards, buttons, inputs, tables, dialogs); match all connected screens and document layouts. Modern, minimal, clean, professional and easy to scan. Do not introduce a new visual system for one page.
+- Design mobile-first without compromising efficient desktop work. Ensure touch targets, responsive forms, readable text, visible keyboard/focus states, accessible contrast and clear status labels. Avoid forced horizontal scrolling except when genuinely needed for a wide table; provide a useful mobile alternative. Optimize image loading and avoid unnecessary waits or requests.
+
+### 4. UX acceptance criteria
+
+- Walk through the affected journey on mobile and desktop with realistic safe test data or read-only checks. Include the main path, missing/invalid input, loading/empty/error states, repeat submission risk and unauthorized access. Verify navigation/back behavior and preservation of user input.
+- Verify related pages reflect the same saved results/statuses and correct totals; validate QR, stock history, delivery documents and print/PDF outputs when affected.
+- Inspect the actual UI rather than only assuming a build passed: no clipped labels, unusable controls, overlapping elements, confusing navigation, inconsistent terminology or broken responsive layouts. Compare relevant before/after screenshots or previews when changing UX/UI.
+- Describe what is easier for the user, what was tested, limitations, and any material workflow changes; get owner approval before merging main or deploying Production, per AGENTS.md. Do not test destructive or stock-changing operations against live production data.
