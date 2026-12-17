@@ -38,3 +38,12 @@ These repository-wide rules apply to Codex, Claude Code, and other development a
 ## 5. Product guidance
 
 See CLAUDE.md for the UI and product context; actual current source and verified database schema determine implemented behavior. Keep historical SQL and old documents as reference only; do not assume they describe the current production schema. These rules take precedence over stale shared-project or publicly visible warranty-data guidance elsewhere in the repository.
+
+
+## 6. Flow-first product design and friendly UX/UI
+
+- Start every feature or UX change with the real user task and end-to-end workflow, not the screen layout. Inspect existing related pages, roles, data dependencies, and business rules. Map entry point → steps/decisions → validation → completion/feedback → affected screens/documents. Identify bottlenecks, duplicated work and edge cases.
+- Design one coherent journey across the whole system. A change to stock, QR, customers, conversions, or delivery must be checked on every related list, detail, form, report, dashboard and print/PDF output. Keep terminology, statuses, data and calculations consistent; do not fix just one page.
+- Prefer intuitive, task-oriented navigation; progressive disclosure of advanced options; clear primary actions; readable forms and tables; meaningful empty/loading/error/success states; and actionable validation. Avoid unnecessary steps, duplicate entry, decorative clutter, ambiguous labels, and hidden critical actions. Preserve existing user work on errors.
+- Make the experience friendly on mobile (warehouse use), tablet and desktop, using the existing MINDFORM design system. Support touch and keyboard access, readable contrast and responsive layouts. Never sacrifice data integrity, authorization or privacy for convenience.
+- Before implementation, describe the user journey, affected screens, and expected improvements; obtain owner feedback for material workflow or design changes. After implementation, review actual screens on mobile and desktop using realistic scenarios and confirm end-to-end behavior, including errors, permissions, empty states and print/PDF where relevant. Report UX regressions and what was not tested. See CLAUDE.md for detailed product/UX standards.
