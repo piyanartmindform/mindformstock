@@ -10,6 +10,8 @@ import {
   formatBaht,
   lineTotal,
   previewTotals,
+  scaledToString,
+  toScaled,
   type QuotationHeaderInput,
   type QuotationItemInput,
   type VatMode,
@@ -72,17 +74,28 @@ export function QuotationForm({
     if (isNew && !seriesName.trim()) return "กรุณาตั้งชื่อชุดใบเสนอราคา เช่น งานหลัก";
     if (!header.doc_no.trim()) return "กรุณากรอกเลขที่เอกสาร";
     if (header.doc_date && header.valid_until && header.valid_until < header.doc_date) return "วันที่ยืนราคาต้องไม่ก่อนวันที่เอกสาร";
+    // checked on the values as they will be stored (quantity 3 dp, money 2 dp), exactly as the database does
+    const zero = BigInt(0);
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       const n = i + 1;
       if (!it.description.trim()) return `รายการที่ ${n}: กรุณากรอกรายละเอียด`;
-      if (!(Number(it.quantity) > 0)) return `รายการที่ ${n}: จำนวนต้องมากกว่า 0`;
-      if (it.unit_price.trim() === "" || !(Number(it.unit_price) >= 0)) return `รายการที่ ${n}: กรุณากรอกราคาต่อหน่วย`;
-      if (it.discount_amount && !(Number(it.discount_amount) >= 0)) return `รายการที่ ${n}: ส่วนลดต้องไม่ติดลบ`;
+      const qty = toScaled(it.quantity, 3);
+      if (qty === null || qty <= zero) return `รายการที่ ${n}: จำนวนต้องมากกว่า 0 (ทศนิยมไม่เกิน 3 ตำแหน่ง)`;
+      const price = toScaled(it.unit_price, 2);
+      if (it.unit_price.trim() === "" || price === null) return `รายการที่ ${n}: กรุณากรอกราคาต่อหน่วยเป็นตัวเลข`;
+      if (price < zero) return `รายการที่ ${n}: ราคาต่อหน่วยต้องไม่ติดลบ`;
+      const disc = toScaled(it.discount_amount, 2);
+      if (disc === null || disc < zero) return `รายการที่ ${n}: ส่วนลดต้องเป็นตัวเลขไม่ติดลบ`;
       if (lineTotal(it) < 0) return `รายการที่ ${n}: ส่วนลดมากกว่ามูลค่ารายการ`;
     }
-    if (header.discount_amount && !(Number(header.discount_amount) >= 0)) return "ส่วนลดท้ายเอกสารต้องไม่ติดลบ";
-    if (totals.gross - Number(header.discount_amount || 0) < 0) return "ส่วนลดท้ายเอกสารมากกว่ายอดรวมรายการ";
+    const docDisc = toScaled(header.discount_amount, 2);
+    if (docDisc === null || docDisc < zero) return "ส่วนลดท้ายเอกสารต้องเป็นตัวเลขไม่ติดลบ";
+    if (header.vat_mode !== "none") {
+      const rate = toScaled(header.vat_rate, 2);
+      if (rate === null || rate < zero || rate > BigInt(10000)) return "อัตรา VAT ต้องอยู่ระหว่าง 0–100";
+    }
+    if (totals.gross < Number(docDisc) / 100) return "ส่วนลดท้ายเอกสารมากกว่ายอดรวมรายการ";
     return "";
   }
 
@@ -95,6 +108,8 @@ export function QuotationForm({
 
     setSaving(true);
     const supabase = createClient();
+    // send the values already rounded to what the database stores, as exact decimal strings
+    const dec = (v: string, dp: number) => scaledToString(toScaled(v, dp) ?? BigInt(0), dp);
     const { data, error: rpcError } = await supabase.rpc("save_quotation_draft", {
       p_id: quotationId ?? null,
       p_project_id: projectId,
@@ -104,8 +119,8 @@ export function QuotationForm({
         doc_date: header.doc_date || null,
         valid_until: header.valid_until || null,
         vat_mode: header.vat_mode,
-        vat_rate: header.vat_mode === "none" ? 0 : Number(header.vat_rate || 0),
-        discount_amount: Number(header.discount_amount || 0),
+        vat_rate: header.vat_mode === "none" ? "0" : dec(header.vat_rate, 2),
+        discount_amount: dec(header.discount_amount, 2),
         notes: header.notes,
       },
       p_items: items.map((it) => ({
@@ -113,9 +128,9 @@ export function QuotationForm({
         description: it.description,
         group_name: it.group_name,
         unit: it.unit,
-        quantity: Number(it.quantity),
-        unit_price: Number(it.unit_price),
-        discount_amount: Number(it.discount_amount || 0),
+        quantity: dec(it.quantity, 3),
+        unit_price: dec(it.unit_price, 2),
+        discount_amount: dec(it.discount_amount, 2),
         product_id: null,
       })),
     });

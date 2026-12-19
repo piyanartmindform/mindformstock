@@ -166,6 +166,18 @@ record("H1 history kept: created, edited (x2), confirmed, superseded, reconfirme
 const evVoid = await q(db, "select detail from quotation_events_mf where quotation_id = $1 and action = 'voided'", [qIn]);
 record("H2 void event stores the reason and previous status", evVoid[0]?.detail?.reason === "ลูกค้ายกเลิกงานเพิ่มเติม" && evVoid[0]?.detail?.previous_status === "confirmed", JSON.stringify(evVoid));
 
+// --- document number unique across sets (revisions of one set share it) ---
+await expectError("D1 another set in the same project cannot reuse a number", () => save(db, null, P1, "ชุดซ้ำ", { doc_no: "QT-001" }, ITEMS), /ถูกใช้แล้วในชุด "งานหลัก"/);
+await expectError("D2 number check ignores case and spaces, across projects", () => save(db, null, P2, "ชุดซ้ำ", { doc_no: "  qt-001 " }, ITEMS), /ถูกใช้แล้ว.*สร้างฉบับแก้ไข/);
+await expectError("D3 a void set's number stays used", () => save(db, null, P2, "ชุดซ้ำ", { doc_no: "QT-002" }, ITEMS), /ถูกใช้แล้วในชุด "งานเพิ่มเติม"/);
+const qD = await save(db, null, P2, "ชุด D", { doc_no: "QT-D1" }, ITEMS);
+await expectError("D4 editing a draft to another set's number rejected", () => save(db, qD, null, null, { doc_no: "QT-003" }, ITEMS), /ถูกใช้แล้ว/);
+record("D5 rejected saves left nothing behind (no set, number unchanged)",
+  num((await q(db, "select count(*) n from quotation_series_mf where name = 'ชุดซ้ำ'"))[0].n) === 0 && (await row(db, qD)).doc_no === "QT-D1");
+const qDrev = await save(db, qD, null, null, { doc_no: "QT-D1" }, [ITEMS[1]]);
+record("D6 the same set keeps its own number when saved again", qDrev === qD);
+await q(db, "select void_quotation($1, 'ทดสอบเลขซ้ำ')", [qD]);
+
 // --- project customer lock ---
 await expectError("L1 project customer cannot change once it has quotations",
   () => q(db, "update projects_mf set customer_id = $1 where id = $2", [CUST_B, P2]), /มีใบเสนอราคา/);

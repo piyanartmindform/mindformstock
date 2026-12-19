@@ -44,33 +44,72 @@ export type QuotationHeaderInput = {
   notes: string;
 };
 
-const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
-const toNum = (s: string) => {
-  const n = Number(String(s).replace(/,/g, "").trim());
-  return Number.isFinite(n) ? n : 0;
-};
+// ---- exact money arithmetic --------------------------------------------------------------------------------
+// Same rules as the database (mf_quotation_put_items / mf_quotation_recalc), done on integers so floating point
+// can never change a rounding: quantity in thousandths, money in satang, VAT rate in hundredths of a percent.
+// Rounding is half away from zero, like PostgreSQL round(numeric). Cross-checked against the database by
+// supabase/tests/quotations_phase2a/rounding.mjs.
+
+// "1,234.5675" -> 123457n at 2 dp. Empty -> 0n. Anything that isn't a plain decimal -> null.
+export function toScaled(input: string | number | null | undefined, dp: number): bigint | null {
+  const raw = String(input ?? "").replace(/,/g, "").trim();
+  if (raw === "") return BigInt(0);
+  const m = raw.match(/^([+-]?)(\d*)(?:\.(\d*))?$/);
+  if (!m || (m[2] === "" && (m[3] ?? "") === "")) return null;
+  const frac = (m[3] ?? "").padEnd(dp + 1, "0");
+  let v = BigInt((m[2] || "0") + frac.slice(0, dp));
+  if (Number(frac[dp]) >= 5) v += BigInt(1); // half away from zero (sign applied below)
+  return m[1] === "-" ? -v : v;
+}
+
+// a / b rounded half away from zero (b > 0)
+function divRound(a: bigint, b: bigint): bigint {
+  const neg = a < BigInt(0);
+  const abs = neg ? -a : a;
+  const q = (abs * BigInt(2) + b) / (b * BigInt(2));
+  return neg ? -q : q;
+}
+
+const THOUSAND = BigInt(1000);
+const TEN_THOUSAND = BigInt(10000);
+
+// scaled integer -> plain decimal string the database parses exactly ("10.005", "-3.10")
+export function scaledToString(v: bigint, dp: number): string {
+  const neg = v < BigInt(0);
+  const digits = (neg ? -v : v).toString().padStart(dp + 1, "0");
+  const out = dp ? `${digits.slice(0, -dp)}.${digits.slice(-dp)}` : digits;
+  return neg ? `-${out}` : out;
+}
+
+function lineSatang(i: Pick<QuotationItemInput, "quantity" | "unit_price" | "discount_amount">): bigint {
+  const qty = toScaled(i.quantity, 3) ?? BigInt(0);
+  const price = toScaled(i.unit_price, 2) ?? BigInt(0);
+  const disc = toScaled(i.discount_amount, 2) ?? BigInt(0);
+  return divRound(qty * price, THOUSAND) - disc;
+}
 
 export function lineTotal(i: Pick<QuotationItemInput, "quantity" | "unit_price" | "discount_amount">): number {
-  return round2(round2(toNum(i.quantity) * round2(toNum(i.unit_price))) - round2(toNum(i.discount_amount)));
+  return Number(lineSatang(i)) / 100;
 }
 
 export function previewTotals(header: Pick<QuotationHeaderInput, "vat_mode" | "vat_rate" | "discount_amount">, items: QuotationItemInput[]) {
-  const gross = round2(items.reduce((s, i) => s + lineTotal(i), 0));
-  const after = round2(gross - round2(toNum(header.discount_amount)));
-  const rate = header.vat_mode === "none" ? 0 : toNum(header.vat_rate);
-  let subtotal: number;
-  let vat: number;
+  const gross = items.reduce((s, i) => s + lineSatang(i), BigInt(0));
+  const after = gross - (toScaled(header.discount_amount, 2) ?? BigInt(0));
+  const rate = header.vat_mode === "none" ? BigInt(0) : toScaled(header.vat_rate, 2) ?? BigInt(0);
+  let sub: bigint;
+  let vat: bigint;
   if (header.vat_mode === "exclusive") {
-    subtotal = after;
-    vat = round2((subtotal * rate) / 100);
+    sub = after;
+    vat = divRound(sub * rate, TEN_THOUSAND);
   } else if (header.vat_mode === "inclusive") {
-    subtotal = round2((after * 100) / (100 + rate));
-    vat = round2(after - subtotal);
+    sub = divRound(after * TEN_THOUSAND, TEN_THOUSAND + rate);
+    vat = after - sub;
   } else {
-    subtotal = after;
-    vat = 0;
+    sub = after;
+    vat = BigInt(0);
   }
-  return { gross, subtotal, vat, total: round2(subtotal + vat) };
+  const baht = (v: bigint) => Number(v) / 100;
+  return { gross: baht(gross), subtotal: baht(sub), vat: baht(vat), total: baht(sub + vat) };
 }
 
 export function formatBaht(n: number | string | null | undefined): string {

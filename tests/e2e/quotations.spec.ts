@@ -61,7 +61,10 @@ test("staff: no quotation tab, value, or quotation pages", async ({ page }) => {
 test("admin: sets, revisions, confirm, void — value counted once, same on every page", async ({ page }) => {
   desktopOnly();
   test.setTimeout(120_000);
-  const projectName = `งานใบเสนอราคา E2E ${Date.now()}`;
+  const stamp = Date.now();
+  const projectName = `งานใบเสนอราคา E2E ${stamp}`;
+  const NO1 = `QT-${stamp}-01`; // document numbers are unique across sets, so unique per run too
+  const NO2 = `QT-${stamp}-02`;
   const pid = await freshProject(projectName);
   await login(page, ADMIN);
 
@@ -73,7 +76,7 @@ test("admin: sets, revisions, confirm, void — value counted once, same on ever
   // set 1 "งานหลัก": exclusive VAT, line + document discounts
   await page.getByRole("link", { name: "+ บันทึกใบเสนอราคา" }).click();
   await page.getByLabel("ชื่อชุดใบเสนอราคา *").fill("งานหลัก");
-  await page.getByLabel("เลขที่เอกสาร *").fill("QT-E2E-01");
+  await page.getByLabel("เลขที่เอกสาร *").fill(NO1);
   await fillItem(page, 0, { desc: "โต๊ะทำงาน", qty: "2", price: "5000", disc: "500", group: "เฟอร์นิเจอร์" });
   await page.getByRole("button", { name: "+ เพิ่มรายการ" }).click();
   await expect(page.locator("#item-1-group")).toHaveValue("เฟอร์นิเจอร์"); // carried over from the previous line
@@ -99,14 +102,14 @@ test("admin: sets, revisions, confirm, void — value counted once, same on ever
   // revision 1: qty 2 -> 3, then confirm; rev 0 becomes superseded
   await page.getByRole("button", { name: "สร้างฉบับแก้ไข" }).click();
   await expect(page).toHaveURL(/\/edit$/);
-  await expect(page.getByRole("heading", { name: /QT-E2E-01 Rev\.1/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: new RegExp(`${NO1} Rev\\.1`) })).toBeVisible();
   await page.locator("#item-0-qty").fill("3");
   await page.getByRole("button", { name: "บันทึกฉบับร่าง" }).click();
   await expect(page).toHaveURL(/\?saved=1/);
   expect(await projectValue(pid)).toBe(10000); // unconfirmed revision doesn't change the value
   await page.getByRole("button", { name: "ลูกค้ายืนยันฉบับนี้" }).click();
   const confirmBox = page.getByRole("region", { name: "ยืนยันใบเสนอราคา" });
-  await expect(confirmBox.getByText(/QT-E2E-01 Rev\.0 .*ถูกแทนที่/)).toBeVisible();
+  await expect(confirmBox.getByText(new RegExp(`${NO1} Rev\\.0 .*ถูกแทนที่`))).toBeVisible();
   await confirmBox.getByRole("button", { name: "ยืนยัน", exact: true }).click();
   await expect(page.getByText("บันทึกว่าลูกค้ายืนยันฉบับนี้แล้ว")).toBeVisible();
   expect(await projectValue(pid)).toBe(15000);
@@ -116,9 +119,15 @@ test("admin: sets, revisions, confirm, void — value counted once, same on ever
   // set 2 "งานเพิ่มเติม": VAT included in prices
   await page.goto(`/projects/${pid}/quotes/new`);
   await page.getByLabel("ชื่อชุดใบเสนอราคา *").fill("งานเพิ่มเติม");
-  await page.getByLabel("เลขที่เอกสาร *").fill("QT-E2E-02");
+  // first try the number of set 1: refused with the reason, nothing typed is lost
+  await page.getByLabel("เลขที่เอกสาร *").fill(NO1);
   await page.getByLabel("ภาษีมูลค่าเพิ่ม").selectOption("inclusive");
   await fillItem(page, 0, { desc: "ชั้นวางเพิ่ม", qty: "1", price: "2140" });
+  await page.getByRole("button", { name: "บันทึกฉบับร่าง" }).click();
+  await expect(page.getByText(new RegExp(`เลขที่เอกสาร "${NO1}" ถูกใช้แล้วในชุด "งานหลัก".*สร้างฉบับแก้ไข`))).toBeVisible();
+  await expect(page.locator("#item-0-desc")).toHaveValue("ชั้นวางเพิ่ม");
+  expect(await rest<any[]>(`quotation_series_mf?project_id=eq.${pid}&select=name`)).toHaveLength(1);
+  await page.getByLabel("เลขที่เอกสาร *").fill(NO2);
   await page.getByRole("button", { name: "บันทึกฉบับร่าง" }).click();
   await expect(page).toHaveURL(/\?saved=1/);
   const q2 = page.url().match(/quotes\/([0-9a-f-]{36})/)![1];
@@ -129,7 +138,7 @@ test("admin: sets, revisions, confirm, void — value counted once, same on ever
 
   // the same value on project detail, projects list and customer page
   await page.goto(`/projects/${pid}?tab=quotes`);
-  await expect(page.getByText("ใช้อยู่: QT-E2E-01 Rev.1")).toBeVisible();
+  await expect(page.getByText(`ใช้อยู่: ${NO1} Rev.1`)).toBeVisible();
   await expect(page.getByText(baht(17000)).first()).toBeVisible();
   await page.goto(`/projects?q=${encodeURIComponent(projectName)}`);
   await expect(page.getByRole("link", { name: new RegExp(projectName) }).getByText(baht(17000))).toBeVisible();

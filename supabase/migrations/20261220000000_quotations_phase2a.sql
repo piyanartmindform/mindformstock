@@ -66,6 +66,9 @@ create index if not exists quotations_mf_project_idx on quotations_mf (project_i
 create unique index if not exists quotations_mf_one_confirmed_per_series on quotations_mf (series_id) where status = 'confirmed';
 -- at most one open draft per set (edit it, or confirm/void it, before starting another revision)
 create unique index if not exists quotations_mf_one_draft_per_series on quotations_mf (series_id) where status = 'draft';
+-- A document number belongs to ONE set (all its revisions share it). Not a unique index because revisions of the
+-- same set repeat the number; enforced in save_quotation_draft under an advisory lock on the number.
+create index if not exists quotations_mf_doc_no_idx on quotations_mf (lower(btrim(doc_no)));
 
 create table if not exists quotation_items_mf (
   id              uuid primary key default gen_random_uuid(),   -- stable id: Phase 3 costs can point here
@@ -138,6 +141,8 @@ end $$;
 revoke all on function mf_require_quotation_admin() from public, anon, authenticated;
 
 -- Recompute a quotation's totals from its items. Rounding: each line to 2 dp, then the document.
+-- Rounding is numeric round() = half away from zero; the form's preview (src/lib/quotations.ts) does the
+-- same with exact integer arithmetic, checked against this function by supabase/tests/quotations_phase2a/rounding.mjs.
 --   exclusive: subtotal = gross - discount;          vat = round(subtotal * rate / 100)
 --   inclusive: total    = gross - discount;          subtotal = round(total * 100 / (100 + rate)); vat = total - subtotal
 --   none:      subtotal = total = gross - discount;  vat = 0
@@ -178,6 +183,9 @@ language plpgsql security definer set search_path = public as $$
 declare
   n int;
   r record;
+  v_qty numeric;     -- inputs rounded to what the columns store FIRST, then the line computed from them,
+  v_price numeric;   -- so line_total always equals round(quantity * unit_price, 2) - discount_amount
+  v_disc numeric;    -- as stored (and as the form previews it)
 begin
   if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
     raise exception 'ต้องมีรายการอย่างน้อย 1 รายการ' using errcode = 'P0001';
@@ -192,24 +200,26 @@ begin
     if btrim(coalesce(r.description, '')) = '' then
       raise exception 'รายการที่ % ต้องมีรายละเอียด', r.ord using errcode = 'P0001';
     end if;
-    if r.quantity is null or r.quantity <= 0 then
+    v_qty := round(r.quantity, 3);
+    v_price := round(r.unit_price, 2);
+    v_disc := round(coalesce(r.discount_amount, 0), 2);
+    if v_qty is null or v_qty <= 0 then
       raise exception 'รายการที่ % จำนวนต้องมากกว่า 0', r.ord using errcode = 'P0001';
     end if;
-    if r.unit_price is null or r.unit_price < 0 then
+    if v_price is null or v_price < 0 then
       raise exception 'รายการที่ % ราคาต่อหน่วยต้องไม่ติดลบ', r.ord using errcode = 'P0001';
     end if;
-    if coalesce(r.discount_amount, 0) < 0 then
+    if v_disc < 0 then
       raise exception 'รายการที่ % ส่วนลดต้องไม่ติดลบ', r.ord using errcode = 'P0001';
     end if;
-    if coalesce(r.discount_amount, 0) > round(r.quantity * r.unit_price, 2) then
+    if v_disc > round(v_qty * v_price, 2) then
       raise exception 'รายการที่ % ส่วนลดมากกว่ามูลค่ารายการ', r.ord using errcode = 'P0001';
     end if;
     insert into quotation_items_mf (quotation_id, line_no, item_code, description, group_name, unit,
                                     quantity, unit_price, discount_amount, line_total, product_id)
     values (p_id, r.ord, nullif(btrim(coalesce(r.item_code, '')), ''), btrim(r.description),
             nullif(btrim(coalesce(r.group_name, '')), ''), nullif(btrim(coalesce(r.unit, '')), ''),
-            r.quantity, round(r.unit_price, 2), round(coalesce(r.discount_amount, 0), 2),
-            round(r.quantity * r.unit_price, 2) - round(coalesce(r.discount_amount, 0), 2), r.product_id);
+            v_qty, v_price, v_disc, round(v_qty * v_price, 2) - v_disc, r.product_id);
   end loop;
   select count(*) into n from quotation_items_mf where quotation_id = p_id;
   return n;
@@ -244,6 +254,7 @@ declare
   v_project uuid;
   v_status text;
   v_before jsonb;
+  v_clash record;
   v_doc_no text := btrim(coalesce(p_header->>'doc_no', ''));
   v_vat_mode text := coalesce(nullif(p_header->>'vat_mode', ''), 'exclusive');
   v_vat_rate numeric := coalesce(nullif(p_header->>'vat_rate', '')::numeric, 7);
@@ -274,7 +285,7 @@ begin
     insert into quotations_mf (series_id, project_id, revision_no, doc_no, status, created_by, updated_by)
     values (v_series, v_project, 0, v_doc_no, 'draft', auth.uid(), auth.uid()) returning id into v_id;
   else
-    select status, project_id into v_status, v_project from quotations_mf where id = v_id for update;
+    select status, project_id, series_id into v_status, v_project, v_series from quotations_mf where id = v_id for update;
     if v_status is null then
       raise exception 'ไม่พบใบเสนอราคา' using errcode = 'P0001';
     end if;
@@ -283,6 +294,22 @@ begin
         hint = 'กด "สร้างฉบับแก้ไข" เพื่อคัดลอกเป็นร่างใหม่';
     end if;
     v_before := mf_quotation_snapshot(v_id);
+  end if;
+
+  -- The number must not be used by any other set, in any project, in any status (void numbers stay used).
+  -- Case/space-insensitive. The lock serialises two saves of the same number until commit.
+  perform pg_advisory_xact_lock(hashtext('mindform.quotation_doc_no'), hashtext(lower(v_doc_no)));
+  select s.name, p.project_code into v_clash
+    from quotations_mf q
+    join quotation_series_mf s on s.id = q.series_id
+    join projects_mf p on p.id = q.project_id
+   where lower(btrim(q.doc_no)) = lower(v_doc_no)
+     and q.series_id <> v_series
+   limit 1;
+  if found then
+    raise exception 'เลขที่เอกสาร "%" ถูกใช้แล้วในชุด "%" ของโปรเจกต์ %', v_doc_no, v_clash.name, v_clash.project_code
+      using errcode = 'P0001',
+            hint = 'ถ้าเป็นการแก้ไขใบเดิม ให้กด "สร้างฉบับแก้ไข" ในชุดนั้น ถ้าเป็นใบใหม่ให้ใช้เลขที่อื่น';
   end if;
 
   update quotations_mf
