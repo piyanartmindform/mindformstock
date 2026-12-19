@@ -22,7 +22,8 @@ create table profiles_mf (id uuid primary key, role text not null, full_name tex
 create table customers_mf (
   id uuid primary key default gen_random_uuid(), name text not null unique, notes text, created_at timestamptz default now(),
   contact_person text, phone text, address text, tax_id text, customer_type text not null default 'juristic');
-create table products_mf (id uuid primary key default gen_random_uuid(), name text not null, current_stock int not null default 0);
+create table products_mf (id uuid primary key default gen_random_uuid(), name text not null, current_stock int not null default 0,
+  updated_at timestamptz);
 create table stock_out_expected_mf (
   id uuid primary key default gen_random_uuid(), product_id uuid not null references products_mf(id),
   expected_quantity int not null, sold_quantity int not null default 0, customer_name text not null, project_name text,
@@ -69,6 +70,14 @@ create policy qr_all on qr_codes_mf for all to authenticated using (true) with c
 create policy deliveries_all on deliveries_mf for all to authenticated using (true) with check (true);
 create policy delivery_items_all on delivery_items_mf for all to authenticated using (true) with check (true);
 
+-- live bodies (copied 2026-12-19); live grants: PUBLIC, anon, authenticated, service_role
+create function decrement_stock(p_id uuid, amount integer) returns void language sql as $$
+  UPDATE products_mf SET current_stock = GREATEST(0, current_stock - amount), updated_at = NOW() WHERE id = p_id;
+$$;
+create function increment_stock(p_id uuid, amount integer) returns void language sql as $$
+  UPDATE products_mf SET current_stock = current_stock + amount, updated_at = NOW() WHERE id = p_id;
+$$;
+grant execute on function decrement_stock(uuid, integer), increment_stock(uuid, integer) to anon, authenticated;
 -- live bodies (copied)
 create function rename_customer_references(p_old text, p_new text) returns jsonb language plpgsql set search_path = public as $$
 declare n_expected int; n_stock_out int; n_qr int; n_deliveries int;

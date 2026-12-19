@@ -131,6 +131,7 @@ create index if not exists deliveries_mf_project_idx         on deliveries_mf   
 create or replace function mf_check_project_customer() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare
+  v_customer_id uuid;
   v_customer text;
   v_code     text;
 begin
@@ -143,9 +144,12 @@ begin
     return new;
   end if;
 
-  select c.name, p.project_code into v_customer, v_code
-    from projects_mf p join customers_mf c on c.id = p.customer_id
-   where p.id = new.project_id;
+  -- FOR SHARE: a concurrent change of the project's customer, or a customer rename, waits for this
+  -- transaction (and vice versa), so the check can't pass on a value that is being changed.
+  -- (project row first, on its own, so after a wait we re-read its current customer)
+  select p.customer_id, p.project_code into v_customer_id, v_code
+    from projects_mf p where p.id = new.project_id for share;
+  select c.name into v_customer from customers_mf c where c.id = v_customer_id for share;
 
   if v_code is null then
     raise exception 'ไม่พบโปรเจกต์ที่เลือก' using errcode = 'P0001';
@@ -190,7 +194,8 @@ begin
   if new.stock_out_expected_id is null then
     return new;
   end if;
-  select project_id into v_expected_project from stock_out_expected_mf where id = new.stock_out_expected_id;
+  -- FOR SHARE: blocks a concurrent project change on the expected item until we commit (see 4c)
+  select project_id into v_expected_project from stock_out_expected_mf where id = new.stock_out_expected_id for share;
   if new.project_id is distinct from v_expected_project then
     raise exception 'โปรเจกต์ของรายการขายออกต้องตรงกับรายการรอส่งที่ใช้ตัดสต็อก'
       using errcode = 'P0001',
@@ -215,8 +220,9 @@ begin
   if new.expected_id is null then
     return new;  -- custom (non-stock) lines are not tied to an expected item
   end if;
-  select project_id into v_expected_project from stock_out_expected_mf where id = new.expected_id;
-  select project_id into v_delivery_project from deliveries_mf where id = new.delivery_id;
+  -- FOR SHARE on both rows: concurrent project changes on the expected item or the round wait (see 4c/4d)
+  select project_id into v_expected_project from stock_out_expected_mf where id = new.expected_id for share;
+  select project_id into v_delivery_project from deliveries_mf where id = new.delivery_id for share;
   if v_expected_project is distinct from v_delivery_project then
     raise exception 'รายการรอส่งนี้อยู่คนละโปรเจกต์กับรอบส่ง จึงเพิ่มในรอบส่งนี้ไม่ได้'
       using errcode = 'P0001',
@@ -362,5 +368,87 @@ begin
     'expected', n_expected, 'stock_out', n_stock_out, 'qr_codes', n_qr, 'deliveries', n_deliveries
   );
 end $$;
+
+-- 5c) Rename RPCs are for signed-in staff only. Live grants (2026-12-19) also allowed PUBLIC and anon
+--     to execute them; they run as the caller so RLS already blocked anon writes, but there's no reason
+--     for anon to reach them. `create or replace` keeps existing grants, so revoke explicitly.
+revoke all on function rename_customer_project(text, text, text, text) from public, anon;
+revoke all on function rename_customer_references(text, text) from public, anon;
+grant execute on function rename_customer_project(text, text, text, text) to authenticated;
+grant execute on function rename_customer_references(text, text) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 6) Stock-out edit in ONE transaction: optional name propagation + the row + the stock adjustment.
+--    Replaces three separate client calls (rename RPC, row update, decrement/increment_stock), any of
+--    which could fail after the others had committed. SECURITY INVOKER: the caller's RLS applies to
+--    every table touched, exactly as with the old client calls.
+-- ---------------------------------------------------------------------------
+create or replace function update_stock_out(
+  p_id uuid,
+  p_quantity int,
+  p_sold_date date,
+  p_customer_name text,
+  p_project_name text,
+  p_project_id uuid,
+  p_price numeric,
+  p_notes text,
+  p_propagate boolean default false
+) returns jsonb
+language plpgsql set search_path = public as $$
+declare
+  v_old stock_out_mf%rowtype;
+  v_customer text := btrim(coalesce(p_customer_name, ''));
+  v_project text := nullif(btrim(coalesce(p_project_name, '')), '');
+  v_diff int;
+  v_renamed jsonb := null;
+  v_rows int;
+begin
+  if p_quantity is null or p_quantity < 1 then
+    raise exception 'จำนวนขายต้องมากกว่า 0' using errcode = 'P0001';
+  end if;
+  if v_customer = '' then
+    raise exception 'ต้องมีชื่อลูกค้า' using errcode = 'P0001';
+  end if;
+
+  -- lock the row: two people editing the same sale are serialised, and the quantity difference is
+  -- computed from the value actually stored, not from what the screen loaded earlier
+  select * into v_old from stock_out_mf where id = p_id for update;
+  if not found then
+    raise exception 'ไม่พบรายการขายออก หรือไม่มีสิทธิ์แก้ไข' using errcode = 'P0001';
+  end if;
+
+  -- same rule as the screen: propagate only a real rename of an unlinked row, never a link change
+  if p_propagate
+     and v_old.project_id is null and p_project_id is null
+     and (v_customer is distinct from v_old.customer_name or v_project is distinct from v_old.project_name) then
+    v_renamed := rename_customer_project(v_old.customer_name, coalesce(v_old.project_name, ''), v_customer, coalesce(v_project, ''));
+  end if;
+
+  update stock_out_mf
+     set quantity = p_quantity,
+         sold_date = p_sold_date,
+         customer_name = v_customer,
+         project_name = v_project,
+         project_id = p_project_id,
+         price = p_price,
+         notes = nullif(btrim(coalesce(p_notes, '')), '')
+   where id = p_id;
+  get diagnostics v_rows = row_count;
+  if v_rows <> 1 then
+    raise exception 'บันทึกไม่สำเร็จ ไม่มีสิทธิ์แก้ไขรายการนี้' using errcode = 'P0001';
+  end if;
+
+  -- stock: identical to the previous client behaviour (decrement_stock floors at 0)
+  v_diff := p_quantity - v_old.quantity;
+  if v_diff > 0 then
+    perform decrement_stock(v_old.product_id, v_diff);
+  elsif v_diff < 0 then
+    perform increment_stock(v_old.product_id, -v_diff);
+  end if;
+
+  return jsonb_build_object('stock_change', -v_diff, 'renamed', v_renamed);
+end $$;
+revoke all on function update_stock_out(uuid, int, date, text, text, uuid, numeric, text, boolean) from public, anon;
+grant execute on function update_stock_out(uuid, int, date, text, text, uuid, numeric, text, boolean) to authenticated;
 
 commit;

@@ -29,6 +29,9 @@ drop function if exists mf_check_delivery_item_project();
 drop function if exists mf_lock_expected_project();
 drop function if exists mf_lock_delivery_project();
 drop function if exists rename_customer(uuid, text);
+drop function if exists update_stock_out(uuid, int, date, text, text, uuid, numeric, text, boolean);
+-- NOTE: the anon/PUBLIC revokes on rename_customer_project / rename_customer_references are
+-- intentionally NOT undone here (re-granting anon would reopen access with no benefit).
 
 -- restore the pre-migration body of rename_customer_project (verbatim from live, 2026-12-19)
 create or replace function rename_customer_project(p_old_customer text, p_old_project text, p_new_customer text, p_new_project text)

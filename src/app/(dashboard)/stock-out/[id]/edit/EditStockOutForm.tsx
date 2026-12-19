@@ -25,65 +25,26 @@ export function EditStockOutForm({ item }: { item: any }) {
     setError("");
 
     const fd = new FormData(e.currentTarget);
-    const newQty = Number(fd.get("quantity"));
-    const oldQty = item.quantity;
-    const diff = newQty - oldQty;
-
     const supabase = createClient();
 
-    const newCustomer = (fd.get("customer_name") as string).trim();
-    const newProject = ((fd.get("project_name") as string) || "").trim();
-    const newProjectId = (fd.get("project_id") as string) || null;
-    const namesChanged =
-      newCustomer !== (item.customer_name ?? "") || newProject !== (item.project_name ?? "");
-    // Picking/removing a project link is not a rename; don't relabel other rows by name.
-    const linkChanged = (newProjectId ?? "") !== (item.project_id ?? "");
+    // One DB transaction (update_stock_out): optional rename of other records, this row and the
+    // stock adjustment all succeed together or nothing changes.
+    const { error: saveError } = await supabase.rpc("update_stock_out", {
+      p_id: item.id,
+      p_quantity: Number(fd.get("quantity")),
+      p_sold_date: fd.get("sold_date") as string,
+      p_customer_name: (fd.get("customer_name") as string) ?? "",
+      p_project_name: (fd.get("project_name") as string) || null,
+      p_project_id: (fd.get("project_id") as string) || null,
+      p_price: fd.get("price") ? Number(fd.get("price")) : null,
+      p_notes: (fd.get("notes") as string) || null,
+      p_propagate: canPropagate && Boolean(fd.get("propagate")),
+    });
 
-    // 1) Rename first: rename_customer_project is a single DB transaction (all rows or none),
-    //    so if it fails nothing has changed yet — not this row, not the others.
-    if (canPropagate && namesChanged && !linkChanged && fd.get("propagate")) {
-      const { error: renameError } = await supabase.rpc("rename_customer_project", {
-        p_old_customer: item.customer_name,
-        p_old_project: item.project_name ?? "",
-        p_new_customer: newCustomer,
-        p_new_project: newProject,
-      });
-      if (renameError) {
-        setError(`ยังไม่ได้บันทึก — เปลี่ยนชื่อไม่สำเร็จ และไม่มีรายการไหนถูกเปลี่ยน: ${friendlyDbError(renameError)}`);
-        setLoading(false);
-        return;
-      }
-    }
-
-    // 2) This row's own fields
-    const { error: updateError } = await supabase
-      .from("stock_out_mf")
-      .update({
-        quantity: newQty,
-        sold_date: fd.get("sold_date") as string,
-        customer_name: newCustomer,
-        project_name: newProject || null,
-        project_id: newProjectId,
-        price: fd.get("price") ? Number(fd.get("price")) : null,
-        notes: (fd.get("notes") as string) || null,
-      })
-      .eq("id", item.id);
-
-    if (updateError) {
-      setError(friendlyDbError(updateError));
+    if (saveError) {
+      setError(`ยังไม่ได้บันทึก — ไม่มีข้อมูลใดถูกเปลี่ยน: ${friendlyDbError(saveError)}`);
       setLoading(false);
       return;
-    }
-
-    // Adjust stock if quantity changed
-    if (diff !== 0) {
-      if (diff > 0) {
-        // Sold more → decrement stock further
-        await supabase.rpc("decrement_stock", { p_id: item.product_id, amount: diff });
-      } else {
-        // Sold less → return to stock
-        await supabase.rpc("increment_stock", { p_id: item.product_id, amount: -diff });
-      }
     }
 
     router.push("/stock-out");

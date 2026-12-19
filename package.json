@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test:unit": "node --test tests/projectGroupKey.test.mjs",
+    "test:db": "node supabase/tests/projects_phase1/run.mjs supabase/migrations/20261219000000_projects_phase1.sql supabase/rollback/20261219000000_projects_phase1_rollback.sql",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.2",
@@ -20,6 +23,8 @@
     "react-dom": "^18"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^20",
     "@types/qrcode": "^1.5.5",
     "@types/react": "^18",

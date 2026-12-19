@@ -29,6 +29,9 @@ Forward-only and additive. It runs in a single transaction, is safe to re-run, a
 | triggers `mf_lock_expected_project`, `mf_lock_delivery_project` | an expected item that is already sold or in a round can't change/lose its project; a round can't change project while it holds lines of another project. Other fields stay editable |
 | `rename_customer(customer_id, new_name)` (new) | renames the customer **and** every text copy (`rename_customer_references`) in one transaction. SECURITY INVOKER (RLS applies); granted to authenticated, not anon |
 | `rename_customer_project` (replaced, same signature) | same as before, but the project-text rename skips rows linked to a project (and QR codes of linked sales/expected items), so two projects with the same name can't be relabelled or moved together. A real customer rename still updates all rows |
+| `update_stock_out(...)` (new) | stock-out edit in one transaction: optional name propagation + the row + the stock adjustment (`decrement_stock`/`increment_stock`, same rules as before). Locks the row, so two simultaneous edits are serialised and the stock difference is computed from the saved quantity. SECURITY INVOKER; authenticated only |
+| row locks in the check triggers | the project/customer/expected/round rows a check reads are locked `FOR SHARE`, so a concurrent change of the same project link waits and is then rejected instead of both committing (tested with two real sessions) |
+| grants | `rename_customer_project`, `rename_customer_references`: execute revoked from PUBLIC and anon (live allowed both), granted to authenticated |
 | `mf_user_directory()` (new) | returns only `id, full_name` of profiles, only to allowlisted users. Lets Staff see the "ผู้รับผิดชอบ" name (profiles_mf RLS otherwise shows only their own row) |
 
 `customer_name` / `project_name` are kept as they are. When a project is picked, its name is stored in `project_name` as a snapshot, so prints, QR and history keep working. Renaming a project later does not rewrite those snapshots.
@@ -47,7 +50,7 @@ Forward-only and additive. It runs in a single transaction, is safe to re-run, a
 ### Effects on existing functions
 
 - Renaming a customer (customer page) now calls `rename_customer`: all or nothing. The other details (phone, address…) are saved first. If the rename fails the screen says so, and the old name is still used everywhere.
-- Stock-out edit ("เปลี่ยนที่อื่นด้วย") now runs `rename_customer_project` **before** saving the row, so a failed rename changes nothing. The option is hidden for project-linked rows: their project name comes from the project.
+- Stock-out edit is now one call to `update_stock_out`: the rename of other records (if ticked), the row and the stock change succeed together or nothing changes. The option is hidden for project-linked rows: their project name comes from the project.
 - In stock-out edit, changing only the project link does not trigger the rename. A stock-out made from an expected item shows the project read-only (it follows the expected item).
 - Expected-item edit shows the project read-only once the item is sold or in a round, with the reason.
 - Delivery detail: "add item" candidates come only from the round's project (or only unlinked items for an unlinked round). A linked round's project name is read-only.
@@ -72,4 +75,5 @@ Rollback:
 - Delivery header edit has no project picker. A round is linked when it is created from a linked group, and existing rounds stay unlinked.
 - QR codes have no `project_id` of their own. The warranty list uses the project of the linked sale/expected item; a QR without either link groups by name as before.
 - Reports and the รายการรอส่ง/delivery pages embed `projects_mf`, so they need the migration. On a Preview pointed at Production before the migration is applied, these pages fail to load; that is expected under the release order above.
-- Existing (pre-existing, unchanged): live `rename_customer_project` is also executable by `anon`. It runs as the caller, so RLS still blocks anon writes. `create or replace` keeps that grant; tightening it is a separate decision.
+- anon/PUBLIC execute is revoked only on the rename RPCs. Other existing RPCs (`decrement_stock`, `increment_stock`, `increment_expected_sold`, `increment_expected_received`, `create_conversion`, `update_conversion`, `next_delivery_doc_no`, `update_own_full_name`, `is_admin_mf`, `handle_new_user`) are still executable by anon on live, as before. The invoker ones are blocked by RLS; the SECURITY DEFINER ones (`next_delivery_doc_no`, `update_own_full_name`, `is_admin_mf`, `handle_new_user`) deserve a separate review. The rollback keeps the anon revokes.
+- `update_stock_out` trims notes and the customer name (blank notes are saved as empty). The old client saved notes as typed.

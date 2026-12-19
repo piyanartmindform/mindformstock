@@ -24,3 +24,18 @@ part-way through that must leave no partial update). The grouping helper has a u
 
 Not covered here: concurrent code generation under real parallel sessions, PostgREST/Auth behaviour and UI
 (those need local Supabase via Docker).
+
+## Concurrency (review round 2)
+
+`concurrency.mjs` needs a real Postgres with two sessions (PGlite has one). It wipes and rebuilds the database at
+`PG_URL` (including its `auth` schema), so point it only at a separate throwaway local server, **not** the local
+Supabase stack's database. It refuses non-local hosts. A temporary embedded Postgres works:
+
+```bash
+mkdir /tmp/pgconc && cd /tmp/pgconc && npm i embedded-postgres pg
+# start it on a spare port from a small script, then:
+PG_URL=postgres://postgres:postgres@localhost:54329/postgres node <repo>/supabase/tests/projects_phase1/concurrency.mjs <migration.sql>
+```
+
+Cases K1–K7: each opens sessions A and B, makes A's change inside an open transaction, starts B's conflicting write,
+and checks that B waits for A's row lock, then is rejected (or, for K7, applied on the saved value) with data consistent.

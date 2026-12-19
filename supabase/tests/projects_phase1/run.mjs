@@ -249,6 +249,54 @@ await as(db, "anon");
 await expectError("N7 anon cannot call rename_customer", () => q(db, `select rename_customer($1, 'x')`, [CUST_A]), /permission denied/);
 await as(db, ADMIN);
 
+// --- review round 2: atomic stock-out edit (update_stock_out) ---
+await as(db, STAFF);
+const stock = async () => (await q(db, `select current_stock from products_mf where id = $1`, [PRODUCT]))[0].current_stock;
+const so = (await q(db, `insert into stock_out_mf (product_id, quantity, customer_name, project_name) values ($1, 2, 'ลูกค้า ข', 'งาน S') returning id`, [PRODUCT]))[0];
+await q(db, `insert into stock_out_expected_mf (product_id, expected_quantity, customer_name, project_name) values ($1, 1, 'ลูกค้า ข', 'งาน S')`, [PRODUCT]);
+const callEdit = (id, qty, customer, project, projectId, propagate) =>
+  q(db, `select update_stock_out($1, $2, current_date, $3, $4, $5, null, ' note ', $6) r`, [id, qty, customer, project, projectId, propagate]);
+let s0 = await stock();
+await callEdit(so.id, 5, "ลูกค้า ข", "งาน S", null, false);
+let row = (await q(db, `select quantity, notes from stock_out_mf where id = $1`, [so.id]))[0];
+record("S1 edit: quantity 2 -> 5 saves the row and takes 3 more from stock in the same call", row.quantity === 5 && (await stock()) === s0 - 3 && row.notes === "note", `${s0} -> ${await stock()}`);
+s0 = await stock();
+await callEdit(so.id, 1, "ลูกค้า ข", "งาน S", null, false);
+record("S2 edit: quantity 5 -> 1 returns 4 to stock", (await stock()) === s0 + 4, `${s0} -> ${await stock()}`);
+s0 = await stock();
+const r5 = (await callEdit(so.id, 2, "ลูกค้า ข", "งาน S2", null, true))[0].r;
+const prop = await q(db, `select (select project_name from stock_out_mf where id = $1) row_p,
+  (select count(*)::int from stock_out_expected_mf where customer_name = 'ลูกค้า ข' and project_name = 'งาน S2') other_p`, [so.id]);
+record("S3 rename propagation, row and stock change happen together", prop[0].row_p === "งาน S2" && prop[0].other_p === 1 && (await stock()) === s0 - 1, JSON.stringify({ r5, ...prop[0] }));
+// failure in the LAST step (stock update) must undo the rename and the row change
+await as(db, "postgres");
+await db.exec(`create function test_fail() returns trigger language plpgsql as $$ begin raise exception 'simulated stock failure'; end $$;
+  create trigger test_fail before update on products_mf for each row execute function test_fail();`);
+await as(db, STAFF);
+s0 = await stock();
+await expectError("S4 failure while adjusting stock raises", () => callEdit(so.id, 9, "ลูกค้า ข", "งาน S3", null, true), /simulated stock failure/);
+const undone = await q(db, `select (select quantity from stock_out_mf where id = $1) qty, (select project_name from stock_out_mf where id = $1) row_p,
+  (select count(*)::int from stock_out_expected_mf where project_name = 'งาน S3') renamed`, [so.id]);
+record("S5 ...and nothing was changed: no rename, row and stock as before", undone[0].qty === 2 && undone[0].row_p === "งาน S2" && undone[0].renamed === 0 && (await stock()) === s0, JSON.stringify(undone[0]));
+await as(db, "postgres");
+await db.exec(`drop trigger test_fail on products_mf; drop function test_fail();`);
+await as(db, STAFF);
+await expectError("S6 quantity below 1 rejected", () => callEdit(so.id, 0, "ลูกค้า ข", "งาน S2", null, false), /มากกว่า 0/);
+const fromExpected = (await q(db, `select id from stock_out_mf where stock_out_expected_id = $1 limit 1`, [e1.id]))[0];
+await expectError("S7 edit cannot move a stock-out away from its expected item's project", () => callEdit(fromExpected.id, 3, "ลูกค้า ก (2)", "x", p4.id, false), /ต้องตรงกับรายการรอส่ง/);
+await as(db, OUTSIDER);
+await expectError("S8 not-allowlisted user cannot edit a stock-out", () => callEdit(so.id, 3, "ลูกค้า ข", "งาน S2", null, false), /ไม่พบรายการขายออก/);
+
+// --- review round 2: anon can't reach the rename/edit RPCs ---
+await as(db, "anon");
+await expectError("A1 anon cannot call rename_customer_project", () => q(db, `select rename_customer_project('a','','b','')`), /permission denied/);
+await expectError("A2 anon cannot call rename_customer_references", () => q(db, `select rename_customer_references('a','b')`), /permission denied/);
+await expectError("A3 anon cannot call update_stock_out", () => callEdit(so.id, 3, "ลูกค้า ข", "งาน S2", null, false), /permission denied/);
+await as(db, STAFF);
+const stillWorks = await q(db, `select rename_customer_project('ไม่มีใคร', '', 'ไม่มีใคร', 'x') r`);
+record("A4 signed-in staff can still call rename_customer_project", stillWorks.length === 1);
+await as(db, ADMIN);
+
 // --- customer delete with project ---
 await expectError("C3 deleting a customer that has projects is blocked (FK restrict)",
   () => q(db, `delete from customers_mf where id = $1`, [CUST_B]), /foreign key/);
