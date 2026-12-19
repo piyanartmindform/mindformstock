@@ -11,6 +11,7 @@ import {
   activeHref,
   allItems,
   groupOf,
+  useLogout,
   useOpenGroups,
   visibleGroups,
   type NavItem,
@@ -28,6 +29,7 @@ export function Sidebar({ isAdmin }: { isAdmin: boolean }) {
   const { isOpen, toggle } = useOpenGroups(groupOf(groups, current));
   const [mode, setMode] = useState<Mode>("full");
   const rail = mode === "rail";
+  const logout = useLogout();
 
   useEffect(() => {
     if (localStorage.getItem(MODE_KEY) === "rail") setMode("rail");
@@ -107,6 +109,17 @@ export function Sidebar({ isAdmin }: { isAdmin: boolean }) {
 
       <div className={cn("space-y-1 border-t border-line py-3", rail ? "px-2" : "px-3")}>
         {link(NAV_SETTINGS)}
+        <button
+          type="button"
+          onClick={logout}
+          className={cn(
+            "flex w-full rounded-[10px] font-medium text-red-600 hover:bg-red-50 active:bg-red-50",
+            rail ? "min-h-[56px] flex-col items-center justify-center gap-1 px-1 text-center text-[11px] leading-tight" : "min-h-[44px] items-center gap-3 px-3 text-sm"
+          )}
+        >
+          <NavIcon name="logout" className="h-5 w-5" />
+          <span className={rail ? "line-clamp-2 break-words" : "truncate"}>ออกจากระบบ</span>
+        </button>
         <button
           type="button"
           onClick={toggleMode}

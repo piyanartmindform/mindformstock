@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { createPortal } from "react-dom";
-import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import {
   NAV_HOME,
@@ -13,6 +12,7 @@ import {
   activeHref,
   allItems,
   groupOf,
+  useLogout,
   useOpenGroups,
   visibleGroups,
   type NavItem,
@@ -23,7 +23,7 @@ import {
 export function BurgerMenu({ isAdmin }: { isAdmin: boolean }) {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
-  const router = useRouter();
+  const logout = useLogout();
   const closeRef = useRef<HTMLButtonElement>(null);
   const groups = useMemo(() => visibleGroups(isAdmin), [isAdmin]);
   const current = activeHref(pathname, allItems(groups));
@@ -44,12 +44,9 @@ export function BurgerMenu({ isAdmin }: { isAdmin: boolean }) {
     };
   }, [open]);
 
-  async function handleLogout() {
+  function handleLogout() {
     setOpen(false);
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push("/login");
-    router.refresh();
+    logout();
   }
 
   const link = (item: NavItem) => {

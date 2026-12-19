@@ -13,6 +13,13 @@ async function expectOnlyOpen(scope: Locator, open: string | null) {
   for (const g of GROUPS) await expect(header(scope, g)).toHaveAttribute("aria-expanded", String(g === open));
 }
 
+// signed out for real: protected pages send us back to the login page
+async function expectSignedOut(page: Page) {
+  await expect(page).toHaveURL(/\/login/);
+  await page.goto("/projects");
+  await expect(page).toHaveURL(/\/login/);
+}
+
 test.describe("desktop sidebar", () => {
   test.beforeEach(() => desktop()); // each test gets a fresh browser context, so saved menu state starts empty
 
@@ -70,12 +77,40 @@ test.describe("desktop sidebar", () => {
     await expect.poll(async () => (await sidebar(page).boundingBox())?.width).toBe(240);
   });
 
+  for (const [who, email] of [["admin", ADMIN], ["staff", STAFF]] as const) {
+    test(`${who} can log out from the full sidebar`, async ({ page }) => {
+      await login(page, email);
+      await page.goto("/customers");
+      const out = sidebar(page).getByRole("button", { name: "ออกจากระบบ" });
+      await expect(out).toBeInViewport(); // pinned at the bottom, not scrolled away with the menu
+      expect((await out.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await out.click();
+      await expectSignedOut(page);
+    });
+  }
+
+  test("narrow bar keeps a labelled, touch-sized log out button", async ({ page }) => {
+    await login(page, ADMIN); // admin has the longest menu
+    await page.goto("/");
+    await sidebar(page).getByRole("button", { name: "ย่อแถบเมนู" }).click();
+    await expect.poll(async () => (await sidebar(page).boundingBox())?.width).toBe(88);
+    const out = sidebar(page).getByRole("button", { name: "ออกจากระบบ" });
+    await expect(out.getByText("ออกจากระบบ")).toBeVisible();
+    await expect(out).toBeInViewport();
+    const box = (await out.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(48);
+    expect(box.width).toBeLessThanOrEqual(88);
+    await out.click();
+    await expectSignedOut(page);
+  });
+
   test("tablet: full sidebar with labels by default, page does not overflow", async ({ page }) => {
     await page.setViewportSize({ width: 820, height: 1180 });
     await login(page, ADMIN);
     await page.goto("/projects");
     await expect.poll(async () => (await sidebar(page).boundingBox())?.width).toBe(240);
     await expect(sidebar(page).getByRole("link", { name: "โปรเจกต์" })).toBeVisible();
+    await expect(sidebar(page).getByRole("button", { name: "ออกจากระบบ" })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
   });
 });
@@ -116,6 +151,15 @@ test.describe("mobile menu", () => {
     await menu.getByRole("link", { name: "โปรเจกต์" }).click();
     await expect(page).toHaveURL(/\/projects$/);
     await expect(menu).toBeHidden();
+  });
+
+  test("log out from the drawer still works (shared routine with the sidebar)", async ({ page }) => {
+    await login(page, STAFF);
+    await page.goto("/");
+    await expect(sidebar(page)).toBeHidden(); // no desktop sidebar on phones
+    await page.getByRole("button", { name: "เปิดเมนู" }).click();
+    await page.getByRole("dialog", { name: "เมนู" }).getByRole("button", { name: "ออกจากระบบ" }).click();
+    await expectSignedOut(page);
   });
 
   test("bottom bar keeps its shortcuts and the save bar sits above it", async ({ page }) => {

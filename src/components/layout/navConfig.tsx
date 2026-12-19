@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
 
 // Shared navigation config for the desktop Sidebar and the mobile BurgerMenu.
 // Routes and admin-only flags are unchanged from the previous per-component lists;
@@ -132,4 +134,15 @@ export function useOpenGroups(currentGroup: string | undefined) {
 
 export function groupOf(groups: NavGroup[], href: string | null): string | undefined {
   return groups.find((g) => g.items.some((i) => i.href === href))?.id;
+}
+
+// Sign out and go to the login page: one routine for the desktop Sidebar and the mobile menu.
+export function useLogout() {
+  const router = useRouter();
+  return async function logout() {
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    router.push("/login");
+    router.refresh();
+  };
 }
