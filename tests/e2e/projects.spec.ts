@@ -1,9 +1,7 @@
 // UI regression tests for Projects Phase 1 (review rounds 1-2). LOCAL Supabase + fake seed data only.
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
+import { ADMIN, STAFF, login } from "./helpers";
 
-const PASSWORD = process.env.LOCAL_TEST_PASSWORD || "local-only-fake-Passw0rd";
-const ADMIN = "admin@mindform.test";
-const STAFF = "staff@mindform.test";
 const ID = {
   customerB: "e2e20000-0000-4000-8000-000000000002",
   projectP1: "e2e40000-0000-4000-8000-000000000001",
@@ -14,14 +12,6 @@ const ID = {
   productLegacy: "e2e30000-0000-4000-8000-000000000003",
   deliveryP1: "e2e70000-0000-4000-8000-000000000001",
 };
-
-async function login(page: Page, email: string) {
-  await page.goto("/login");
-  await page.getByLabel("อีเมล").fill(email);
-  await page.getByLabel("รหัสผ่าน").fill(PASSWORD);
-  await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
-  await page.waitForURL((u) => !u.pathname.startsWith("/login"));
-}
 
 // read-back from the LOCAL database (service key of the local stack, set by global-setup)
 async function rest<T>(path: string): Promise<T> {
@@ -134,3 +124,14 @@ for (const path of ["/projects", `/projects/${ID.projectP1}`]) {
     await page.screenshot({ path: test.info().outputPath(`${path.replace(/\W+/g, "_")}.png`), fullPage: true });
   });
 }
+
+test("project search controls are at least 48px tall (touch target)", async ({ page }) => {
+  await login(page, STAFF);
+  await page.goto("/projects");
+  for (const label of ["ค้นหาโปรเจกต์", "กรองสถานะ"]) {
+    const box = await page.getByLabel(label).boundingBox();
+    expect(box?.height, label).toBeGreaterThanOrEqual(48);
+  }
+  const btn = await page.getByRole("button", { name: "ค้นหา", exact: true }).boundingBox();
+  expect(btn?.height).toBeGreaterThanOrEqual(48);
+});

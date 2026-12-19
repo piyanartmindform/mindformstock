@@ -7,7 +7,7 @@
 // supabase/local/schema.sql (git-ignored). Everything else runs against the local stack only.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { FAKE_PASSWORD, FAKE_USERS, MINDFORM_REF, localStatus, run } from "./lib.mjs";
+import { FAKE_PASSWORD, FAKE_USERS, LOCAL_PROJECT_ID, MINDFORM_REF, localStatus, run } from "./lib.mjs";
 
 const status = localStatus(); // throws unless the local stack is up and local
 const SCHEMA = "supabase/local/schema.sql";
@@ -19,16 +19,34 @@ if (!existsSync(SCHEMA)) {
   run("npx", ["supabase", "db", "dump", `--remote=${MINDFORM_REF}`, "--schema", "public", "-f", SCHEMA]);
 }
 
-// `supabase db query` runs one statement at a time, so whole files go through psql inside the LOCAL db container
-// (the container only exists for the local stack started by `supabase start`).
-const DB_CONTAINER = run("docker", ["ps", "--filter", "name=^supabase_db_", "--format", "{{.Names}}"], { capture: true }).trim();
-if (!DB_CONTAINER || DB_CONTAINER.includes("\n")) throw new Error(`expected one local supabase_db_ container, got "${DB_CONTAINER}"`);
-const local = (file) => {
+// `supabase db query` runs one statement at a time, so whole files go through psql inside the LOCAL db container.
+// The container is pinned by name: supabase_db_<project_id from supabase/config.jsonc>, and must be the one
+// publishing the DB port that `supabase status` reports, on 127.0.0.1. Anything else -> refuse.
+const projectId = readFileSync("supabase/config.jsonc", "utf8").match(/^\s*"project_id":\s*"([^"]+)"/m)?.[1];
+if (projectId !== LOCAL_PROJECT_ID) throw new Error(`supabase/config.jsonc project_id is "${projectId}", expected "${LOCAL_PROJECT_ID}"`);
+const DB_CONTAINER = `supabase_db_${LOCAL_PROJECT_ID}`;
+const dbPort = new URL(status.DB_URL.replace(/^postgres(ql)?:/, "http:")).port;
+const docker = (args) => spawnSync("docker", args, { encoding: "utf8" });
+const running = docker(["inspect", "-f", "{{.State.Running}}", DB_CONTAINER]).stdout.trim();
+if (running !== "true") throw new Error(`local test DB container ${DB_CONTAINER} is not running (npx supabase start)`);
+const published = docker(["port", DB_CONTAINER, "5432/tcp"]).stdout.trim().split(/\r?\n/);
+if (!published.includes(`127.0.0.1:${dbPort}`) && !published.includes(`0.0.0.0:${dbPort}`)) {
+  throw new Error(`${DB_CONTAINER} publishes [${published.join(", ")}], not the local DB port ${dbPort} - refusing`);
+}
+const local = (file, input = readFileSync(file)) => {
   console.log(`local db (${DB_CONTAINER}) <- ${file}`);
   const r = spawnSync("docker", ["exec", "-i", DB_CONTAINER, "psql", "-q", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"],
-    { input: readFileSync(file), stdio: ["pipe", "ignore", "inherit"] });
+    { input, stdio: ["pipe", "ignore", "inherit"] });
   if (r.status !== 0) throw new Error(`loading ${file} failed (exit ${r.status})`);
 };
+
+// Before dropping anything: refuse if this database holds customers that are not our fake ones.
+local("(guard)", `do $$ begin
+  if to_regclass('public.customers_mf') is not null
+     and exists (select 1 from public.customers_mf where name not like 'ลูกค้าทดสอบ%') then
+    raise exception 'this database has non-test customers - refusing to reset it';
+  end if;
+end $$;`);
 
 // fresh local public schema each time
 local("supabase/local/reset-public.sql");

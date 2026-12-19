@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 
 export const MINDFORM_REF = "bttgvxzbggexjazgyuhy";
 export const APP_PORT = 3100;
+// project_id in supabase/config.jsonc; names the local Docker containers (supabase_db_<id>, ...)
+export const LOCAL_PROJECT_ID = "mindform_stock";
 
 // Fake local-only accounts (they exist only in the local Supabase started by `supabase start`).
 // Override the password with LOCAL_TEST_PASSWORD if you like; it is never used against a hosted project.

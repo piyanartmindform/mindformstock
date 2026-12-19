@@ -58,5 +58,25 @@ insert into deliveries_mf (id, doc_no, customer_name, project_name, project_id) 
   ('e2e70000-0000-4000-8000-000000000001', 'DN-TEST-0001', 'ลูกค้าทดสอบ A', 'งานทดสอบ ชั้น 1', 'e2e40000-0000-4000-8000-000000000001')
 on conflict (id) do nothing;
 
+-- print/PDF scenarios: linked round with a line, a legacy round whose project TEXT equals P1's name,
+-- and another customer's project with the same name as P1 (same-name projects must never mix)
+update customers_mf set address = 'ที่อยู่ทดสอบ A' where id = 'e2e20000-0000-4000-8000-000000000001';
+update customers_mf set address = 'ที่อยู่ทดสอบ B' where id = 'e2e20000-0000-4000-8000-000000000002';
+insert into projects_mf (id, customer_id, name, status) values
+  ('e2e40000-0000-4000-8000-000000000003', 'e2e20000-0000-4000-8000-000000000002', 'งานทดสอบ ชั้น 1', 'in_progress')
+on conflict (id) do nothing;
+insert into stock_out_expected_mf (id, product_id, expected_quantity, customer_name, project_name, project_id) values
+  ('e2e50000-0000-4000-8000-000000000005', 'e2e30000-0000-4000-8000-000000000002', 2, 'ลูกค้าทดสอบ B', 'งานทดสอบ ชั้น 1', 'e2e40000-0000-4000-8000-000000000003')
+on conflict (id) do nothing;
+insert into deliveries_mf (id, doc_no, customer_name, project_name, project_id) values
+  ('e2e70000-0000-4000-8000-000000000002', 'DN-TEST-0002', 'ลูกค้าทดสอบ A', 'งานทดสอบ ชั้น 1', null),
+  ('e2e70000-0000-4000-8000-000000000003', 'DN-TEST-0003', 'ลูกค้าทดสอบ B', 'งานทดสอบ ชั้น 1', 'e2e40000-0000-4000-8000-000000000003')
+on conflict (id) do nothing;
+insert into delivery_items_mf (id, delivery_id, expected_id, product_id, quantity) values
+  ('e2e80000-0000-4000-8000-000000000001', 'e2e70000-0000-4000-8000-000000000001', 'e2e50000-0000-4000-8000-000000000001', 'e2e30000-0000-4000-8000-000000000001', 1),
+  ('e2e80000-0000-4000-8000-000000000002', 'e2e70000-0000-4000-8000-000000000002', 'e2e50000-0000-4000-8000-000000000004', 'e2e30000-0000-4000-8000-000000000003', 1),
+  ('e2e80000-0000-4000-8000-000000000003', 'e2e70000-0000-4000-8000-000000000003', 'e2e50000-0000-4000-8000-000000000005', 'e2e30000-0000-4000-8000-000000000002', 2)
+on conflict (id) do nothing;
+
 -- PostgREST caches the schema; the public schema was just rebuilt.
 notify pgrst, 'reload schema';

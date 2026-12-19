@@ -98,7 +98,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: { q
           defaultValue={q}
           placeholder="ค้นหารหัส ชื่อโปรเจกต์ หรือชื่อลูกค้า"
           aria-label="ค้นหาโปรเจกต์"
-          className="h-12 w-full flex-1 rounded-xl border border-gray-300 bg-white px-4 text-base focus:outline-none focus:ring-2 focus:ring-brand"
+          className="h-12 w-full sm:flex-1 rounded-xl border border-gray-300 bg-white px-4 text-base focus:outline-none focus:ring-2 focus:ring-brand"
         />
         <div className="flex gap-2">
           <select

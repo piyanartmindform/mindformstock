@@ -29,13 +29,14 @@ Not covered here: concurrent code generation under real parallel sessions, Postg
 
 `concurrency.mjs` needs a real Postgres with two sessions (PGlite has one). It wipes and rebuilds the database at
 `PG_URL` (including its `auth` schema), so point it only at a separate throwaway local server, **not** the local
-Supabase stack's database. It refuses non-local hosts. A temporary embedded Postgres works:
+Supabase stack's database. It refuses non-local hosts. With Docker, a throwaway container works (needs `pg`, e.g.
+`npm i pg` in a scratch folder next to a copy of `concurrency.mjs` + `baseline.sql`):
 
 ```bash
-mkdir /tmp/pgconc && cd /tmp/pgconc && npm i embedded-postgres pg
-# start it on a spare port from a small script, then:
-PG_URL=postgres://postgres:postgres@localhost:54329/postgres node <repo>/supabase/tests/projects_phase1/concurrency.mjs <migration.sql>
+docker run --rm -d --name mf_conc_test_pg -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=postgres postgres:17
+PG_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres node concurrency.mjs <repo>/supabase/migrations/20261219000000_projects_phase1.sql
+docker stop mf_conc_test_pg
 ```
 
-Cases K1–K7: each opens sessions A and B, makes A's change inside an open transaction, starts B's conflicting write,
+Cases K1–K9 (K8–K9: concurrent customer renames): each opens sessions A and B, makes A's change inside an open transaction, starts B's conflicting write,
 and checks that B waits for A's row lock, then is rejected (or, for K7, applied on the saved value) with data consistent.

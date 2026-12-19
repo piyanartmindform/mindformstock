@@ -86,16 +86,16 @@ const newRound = async (projectId) =>
 const A = await connect(ADMIN);
 const B = await connect(STAFF);
 
-async function race(name, { aSql, aParams, bSql, bParams, expectB, check }) {
+async function race(name, { aSql, aParams, bSql, bParams, expectB, check, b = B }) {
   await A.query("begin");
-  await B.query("begin");
+  await b.query("begin");
   await A.query(aSql, aParams);
-  const bPromise = B.query(bSql, bParams);
+  const bPromise = b.query(bSql, bParams);
   bPromise.catch(() => {});
   const state = await settleOrBlocked(bPromise);
   await A.query("commit");
   const res = await outcome(bPromise);
-  await B.query(res.ok ? "commit" : "rollback");
+  await b.query(res.ok ? "commit" : "rollback");
   const consistent = check ? await check() : true;
   const ok = state === "blocked" && (expectB ? expectB.test(res.msg ?? "") : res.ok) && consistent;
   record(name, ok, `B ${state} while A open; B ${res.ok ? "succeeded" : "failed: " + res.msg}; consistent=${consistent}`);
@@ -180,6 +180,42 @@ if (!(await one(admin, `select to_regprocedure('update_stock_out(uuid,int,date,t
       return r.q === 3 && r.s === before - (3 - 2);
     },
   });
+}
+
+// K8/K9: concurrent customer renames (rename_customer locks the customer row FOR UPDATE)
+if (!(await one(admin, `select to_regprocedure('rename_customer(uuid,text)') f`)).f) {
+  console.log("SKIP  K8-K9 (rename_customer not in this migration)");
+} else {
+  const B2 = await connect(ADMIN); // second admin session
+  const custRefs = async (name) => (await one(admin, `select
+      (select count(*)::int from stock_out_expected_mf where customer_name = $1)
+    + (select count(*)::int from stock_out_mf where customer_name = $1)
+    + (select count(*)::int from deliveries_mf where customer_name = $1) n`, [name])).n;
+  // legacy references to ลูกค้า ข (no project link)
+  await admin.query(`insert into stock_out_expected_mf (product_id, expected_quantity, customer_name) values ($1, 1, 'ลูกค้า ข')`, [PRODUCT]);
+  await admin.query(`insert into stock_out_mf (product_id, quantity, customer_name) values ($1, 1, 'ลูกค้า ข')`, [PRODUCT]);
+  await admin.query(`insert into deliveries_mf (customer_name) values ('ลูกค้า ข')`);
+  const refsBefore = await custRefs("ลูกค้า ข");
+  // K8: two people rename the same customer at once -> second waits, then renames from the NEW name; nothing is left behind
+  await race("K8 two renames of the same customer: second waits, then renames from the first's result; no record left on an old name", {
+    b: B2,
+    aSql: `select rename_customer($1, 'ลูกค้า ข (A)')`, aParams: [CUST_B],
+    bSql: `select rename_customer($1, 'ลูกค้า ข (B)')`, bParams: [CUST_B],
+    check: async () => {
+      const name = (await one(admin, `select name from customers_mf where id = $1`, [CUST_B])).name;
+      return name === "ลูกค้า ข (B)" && (await custRefs("ลูกค้า ข (B)")) === refsBefore
+        && (await custRefs("ลูกค้า ข")) === 0 && (await custRefs("ลูกค้า ข (A)")) === 0;
+    },
+  });
+  // K9: customer renamed while someone links a record to that customer's project under the OLD name -> link waits, then is rejected
+  await race("K9 customer rename vs linking a record with the old customer name: link waits, then is rejected", {
+    aSql: `select rename_customer($1, 'ลูกค้า ก ใหม่')`, aParams: [CUST_A],
+    bSql: `insert into stock_out_expected_mf (product_id, expected_quantity, customer_name, project_id) values ($1, 1, 'ลูกค้า ก', $2)`,
+    bParams: [PRODUCT, p1], expectB: /เชื่อมกับโปรเจกต์/,
+    check: async () => (await chainConsistent()) && (await one(admin,
+      `select count(*)::int n from stock_out_expected_mf where project_id is not null and customer_name = 'ลูกค้า ก'`)).n === 0,
+  });
+  await B2.end();
 }
 
 await A.end();
