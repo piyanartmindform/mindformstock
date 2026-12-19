@@ -12,7 +12,8 @@ import {
   formatProjectDate,
   type ProjectStatus,
 } from "@/lib/projects";
-import { PageHeading, StatCard, Panel, PanelHead, StatusPill, EmptyState, RowTable, Row, btnSecondary, linkText } from "../ui";
+import { QUOTATION_STATUS_LABEL, QUOTATION_STATUS_TONE, formatBaht, type QuotationStatus } from "@/lib/quotations";
+import { PageHeading, StatCard, Panel, PanelHead, StatusPill, EmptyState, RowTable, Row, btnPrimary, btnSecondary, linkText } from "../ui";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,7 @@ const TABS = [
   ["expected", "รายการรอส่ง"],
   ["deliveries", "รอบส่ง"],
   ["sales", "ประวัติขายออก"],
+  ["quotes", "ใบเสนอราคา"], // admin only
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -53,8 +55,9 @@ export default async function ProjectDetailPage({
   }
   if (!project) notFound();
 
-  const tab: Tab = TABS.some(([k]) => k === searchParams.tab) ? (searchParams.tab as Tab) : "overview";
   const isAdmin = role === "admin";
+  const tabs = TABS.filter(([k]) => k !== "quotes" || isAdmin);
+  const tab: Tab = tabs.some(([k]) => k === searchParams.tab) ? (searchParams.tab as Tab) : "overview";
   const status = project.status as ProjectStatus;
   const isOpen = OPEN_PROJECT_STATUSES.includes(status);
   const due = dueState(project.target_delivery_date, status);
@@ -79,6 +82,18 @@ export default async function ProjectDetailPage({
       .order("created_at", { ascending: false }),
     supabase.rpc("mf_user_directory"),
   ]);
+  // quotations/prices: admins only (RLS returns nothing to others; we don't even ask)
+  const quotesRes = isAdmin
+    ? await supabase
+        .from("quotations_mf")
+        .select("id, series_id, doc_no, revision_no, status, doc_date, subtotal, total, series:quotation_series_mf(name, created_at)")
+        .eq("project_id", project.id)
+        .order("revision_no", { ascending: false })
+    : null;
+  const quotes = (quotesRes?.data ?? []) as any[];
+  const series = groupSeries(quotes);
+  const confirmed = quotes.filter((x) => x.status === "confirmed");
+  const projectValue = confirmed.reduce((n, x) => n + Number(x.subtotal), 0);
   const expected = (expectedRes.data ?? []) as any[];
   const outs = (outsRes.data ?? []) as any[];
   const outsCount = outsRes.count ?? outs.length;
@@ -89,13 +104,14 @@ export default async function ProjectDetailPage({
     )?.full_name ?? null;
   const openExpected = expected.filter((e) => e.status === "open");
   const doneDeliveries = deliveries.filter((d) => DONE_DELIVERY.includes(d.status)).length;
-  const loadFailed = expectedRes.error || outsRes.error || deliveriesRes.error;
+  const loadFailed = expectedRes.error || outsRes.error || deliveriesRes.error || quotesRes?.error;
 
   const counts: Record<Tab, number | null> = {
     overview: null,
     expected: expected.length,
     deliveries: deliveries.length,
     sales: outsCount,
+    quotes: series.length,
   };
 
   return (
@@ -146,8 +162,25 @@ export default async function ProjectDetailPage({
         </p>
       )}
 
+      {isAdmin && (
+        <Link href={`/projects/${project.id}?tab=quotes`} className="block rounded-[14px] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-[#9dd8f4]">
+          <StatCard
+            label="มูลค่างาน (ก่อน VAT)"
+            value={confirmed.length ? formatBaht(projectValue) : "ยังไม่มีใบที่ยืนยัน"}
+            detail={
+              confirmed.length
+                ? `จากใบเสนอราคาที่ลูกค้ายืนยัน ${confirmed.length} ชุด`
+                : series.length
+                  ? `มีใบเสนอราคา ${series.length} ชุด รอลูกค้ายืนยัน`
+                  : "บันทึกใบเสนอราคาได้ที่แท็บ ใบเสนอราคา"
+            }
+            accent
+          />
+        </Link>
+      )}
+
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-3">
-        <StatCard label="รายการรอส่งค้าง" value={`${openExpected.length} รายการ`} detail={`จากทั้งหมด ${expected.length} รายการ`} accent />
+        <StatCard label="รายการรอส่งค้าง" value={`${openExpected.length} รายการ`} detail={`จากทั้งหมด ${expected.length} รายการ`} accent={!isAdmin} />
         <StatCard label="รอบส่ง" value={`${deliveries.length} รอบ`} detail={`ส่งมอบแล้ว ${doneDeliveries} รอบ`} />
         <StatCard label="ประวัติขายออก" value={`${outsCount} รายการ`} detail="ที่เลือกโปรเจกต์นี้" />
         <StatCard
@@ -158,7 +191,7 @@ export default async function ProjectDetailPage({
       </div>
 
       <nav aria-label="เมนูโปรเจกต์" className="flex overflow-x-auto rounded-t-xl border-b border-line bg-white px-1.5">
-        {TABS.map(([key, label]) => {
+        {tabs.map(([key, label]) => {
           const active = key === tab;
           return (
             <Link
@@ -332,6 +365,71 @@ export default async function ProjectDetailPage({
         </Panel>
       )}
 
+      {tab === "quotes" && isAdmin && (
+        <Panel>
+          <PanelHead
+            title="ใบเสนอราคา"
+            sub="บันทึกฉบับที่ส่งลูกค้าและฉบับที่ลูกค้ายืนยัน แยกเป็นชุดได้ (งานหลัก งานเพิ่มเติม ฯลฯ) — เห็นเฉพาะ Admin"
+            action={
+              <Link href={`/projects/${project.id}/quotes/new`} className={btnPrimary}>
+                + บันทึกใบเสนอราคา
+              </Link>
+            }
+          />
+          {series.length === 0 ? (
+            <EmptyState>
+              <p className="font-medium text-ink">ยังไม่มีใบเสนอราคาในโปรเจกต์นี้</p>
+              <p className="mt-1">ไม่บังคับ — บันทึกเมื่อมีใบที่ส่งให้ลูกค้าหรือที่ลูกค้ายืนยันแล้ว</p>
+            </EmptyState>
+          ) : (
+            <>
+              <ul className="space-y-3">
+                {series.map((s) => {
+                  const current = s.revisions.find((r: any) => r.status === "confirmed");
+                  const draft = s.revisions.find((r: any) => r.status === "draft");
+                  const latest = s.revisions[0];
+                  const open = current ?? draft ?? latest;
+                  return (
+                    <li key={s.id} className="rounded-[12px] border border-line">
+                      <Link
+                        href={`/projects/${project.id}/quotes/${open.id}`}
+                        className="flex flex-col gap-2 p-4 hover:bg-[#f0f8fc] sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-ink">{s.name}</p>
+                          <p className="mt-0.5 text-sm text-muted">
+                            {current
+                              ? `ใช้อยู่: ${current.doc_no} Rev.${current.revision_no}`
+                              : draft
+                                ? `ฉบับร่าง ${draft.doc_no} Rev.${draft.revision_no} — ยังไม่ยืนยัน`
+                                : `${latest.doc_no} Rev.${latest.revision_no}`}
+                            {" · "}
+                            {s.revisions.length} ฉบับ
+                            {current && draft && ` · มีฉบับร่าง Rev.${draft.revision_no} รอยืนยัน`}
+                          </p>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 sm:justify-end">
+                          <StatusPill tone={current ? "success" : QUOTATION_STATUS_TONE[open.status as QuotationStatus]}>
+                            {current ? QUOTATION_STATUS_LABEL.confirmed : QUOTATION_STATUS_LABEL[open.status as QuotationStatus]}
+                          </StatusPill>
+                          <span className={`text-right tabular-nums ${current ? "font-bold text-ink" : "text-muted"}`}>
+                            {current ? formatBaht(current.subtotal) : "ไม่นับมูลค่า"}
+                          </span>
+                        </div>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="mt-4 flex items-center justify-between gap-4 border-t border-line pt-4">
+                <p className="text-sm text-muted">มูลค่างานรวม (ก่อน VAT) · นับเฉพาะฉบับที่ยืนยันล่าสุดของแต่ละชุด</p>
+                <p className="text-lg font-bold tabular-nums text-[#137bab]">{confirmed.length ? formatBaht(projectValue) : "-"}</p>
+              </div>
+            </>
+          )}
+        </Panel>
+      )}
+
       <p className="text-xs text-muted">
         แสดงเฉพาะรายการที่เลือกโปรเจกต์นี้ไว้ รายการเก่าที่บันทึกด้วยชื่อโปรเจกต์อย่างเดียวจะไม่ถูกจับคู่อัตโนมัติ
       </p>
@@ -414,4 +512,16 @@ function DeliveryList({ rows }: { rows: any[] }) {
       })}
     </RowTable>
   );
+}
+
+// one entry per quotation set, revisions newest first, sets in creation order
+function groupSeries(quotes: any[]) {
+  type Series = { id: string; name: string; created_at: string; revisions: any[] };
+  const map = new Map<string, Series>();
+  for (const x of quotes) {
+    const s: Series = map.get(x.series_id) ?? { id: x.series_id, name: x.series?.name ?? "-", created_at: x.series?.created_at ?? "", revisions: [] };
+    s.revisions.push(x);
+    map.set(x.series_id, s);
+  }
+  return Array.from(map.values()).sort((a, b) => a.created_at.localeCompare(b.created_at));
 }

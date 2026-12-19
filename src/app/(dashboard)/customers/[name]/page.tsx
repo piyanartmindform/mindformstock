@@ -14,6 +14,7 @@ import {
   formatProjectDate,
   type ProjectStatus,
 } from "@/lib/projects";
+import { formatBaht } from "@/lib/quotations";
 import { StatCard, Panel, PanelHead, StatusPill, EmptyState, RowTable, Row, btnPrimary, linkText } from "../../projects/ui";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +33,7 @@ const LIST_LIMIT = 100;
 
 // status columns get a minimum width so their pills never overlap the next column on tablets
 const PROJECT_COLS = "md:grid-cols-[minmax(0,2.2fr)_minmax(150px,1fr)_minmax(0,1.2fr)_56px]";
+const PROJECT_COLS_ADMIN = "md:grid-cols-[minmax(0,2fr)_minmax(150px,1fr)_minmax(0,1.1fr)_minmax(110px,1fr)_56px]";
 const SALE_COLS = "md:grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,0.8fr)_minmax(0,1fr)_56px]";
 const DELIVERY_COLS = "md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.5fr)_minmax(130px,1fr)_minmax(0,1fr)_minmax(0,1fr)_56px]";
 const WARRANTY_COLS = "md:grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)_minmax(0,1.4fr)_minmax(110px,1fr)_56px]";
@@ -105,6 +107,15 @@ export default async function CustomerDetailPage({
 
   const branches = branchesRes?.data ?? [];
   const projects = (projectsRes?.data ?? []) as any[];
+  // confirmed quotation value per project: admins only (RLS gives others no rows; we don't even ask)
+  const valuesRes =
+    isAdmin && projects.length
+      ? await supabase.from("project_values_mf").select("project_id, value_before_vat").in("project_id", projects.map((p) => p.id))
+      : null;
+  const values = isAdmin
+    ? new Map<string, number>(((valuesRes?.data ?? []) as any[]).map((v) => [v.project_id, Number(v.value_before_vat)]))
+    : null;
+  const customerValue = values ? Array.from(values.values()).reduce((n, v) => n + v, 0) : 0;
   const sales = (salesRes.data ?? []) as any[];
   const salesCount = salesRes.count ?? sales.length;
   const deliveries = (deliveriesRes.data ?? []) as any[];
@@ -113,7 +124,7 @@ export default async function CustomerDetailPage({
   const warrantyCount = warrantyRes.count ?? warranties.length;
   const openProjects = projects.filter((p) => OPEN_PROJECT_STATUSES.includes(p.status)).length;
   const loadError =
-    customerRes.error ?? salesRes.error ?? deliveriesRes.error ?? warrantyRes.error ?? projectsRes?.error ?? branchesRes?.error;
+    customerRes.error ?? salesRes.error ?? deliveriesRes.error ?? warrantyRes.error ?? projectsRes?.error ?? branchesRes?.error ?? valuesRes?.error;
 
   const counts: Record<Tab, number | null> = {
     overview: null,
@@ -135,6 +146,15 @@ export default async function CustomerDetailPage({
         <p role="alert" className="rounded-[10px] border border-[#f3c9c5] bg-[#fdebe9] px-4 py-3 text-sm text-[#9b2f29]">
           โหลดข้อมูลบางส่วนไม่สำเร็จ: {loadError.message} — ลองรีเฟรชหน้าอีกครั้ง
         </p>
+      )}
+
+      {values && customer && (
+        <StatCard
+          label="มูลค่างานที่ยืนยัน (ก่อน VAT)"
+          value={values.size ? formatBaht(customerValue) : "ยังไม่มีใบที่ยืนยัน"}
+          detail={`รวมใบเสนอราคาที่ลูกค้ายืนยัน ${values.size} โปรเจกต์ · เห็นเฉพาะ Admin`}
+          accent
+        />
       )}
 
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-3">
@@ -201,7 +221,7 @@ export default async function CustomerDetailPage({
                 title="โปรเจกต์ล่าสุด"
                 action={projects.length > 0 && <Link href={`${base}?tab=projects`} className={linkText}>ดูทั้งหมด</Link>}
               />
-              <ProjectList rows={projects.slice(0, 5)} />
+              <ProjectList rows={projects.slice(0, 5)} values={values} />
             </Panel>
           )}
 
@@ -229,7 +249,7 @@ export default async function CustomerDetailPage({
               )
             }
           />
-          {customer ? <ProjectList rows={projects} /> : <EmptyState>ชื่อนี้ยังไม่อยู่ในรายชื่อลูกค้า จึงยังสร้างโปรเจกต์ไม่ได้</EmptyState>}
+          {customer ? <ProjectList rows={projects} values={values} /> : <EmptyState>ชื่อนี้ยังไม่อยู่ในรายชื่อลูกค้า จึงยังสร้างโปรเจกต์ไม่ได้</EmptyState>}
         </Panel>
       )}
 
@@ -339,15 +359,17 @@ function Meta({ label, value, wide = false }: { label: string; value: string | n
   );
 }
 
-function ProjectList({ rows }: { rows: any[] }) {
+// values: confirmed value per project, passed only for admins (null = column hidden)
+function ProjectList({ rows, values }: { rows: any[]; values: Map<string, number> | null }) {
   if (rows.length === 0) return <EmptyState>ยังไม่มีโปรเจกต์ของลูกค้านี้</EmptyState>;
+  const cols = values ? PROJECT_COLS_ADMIN : PROJECT_COLS;
   return (
-    <RowTable cols={PROJECT_COLS} head={["โปรเจกต์", "สถานะ", "กำหนดส่ง", ""]}>
+    <RowTable cols={cols} head={values ? ["โปรเจกต์", "สถานะ", "กำหนดส่ง", "มูลค่างาน", ""] : ["โปรเจกต์", "สถานะ", "กำหนดส่ง", ""]}>
       {rows.map((p) => {
         const status = p.status as ProjectStatus;
         const due = dueState(p.target_delivery_date, status);
         return (
-          <Row key={p.id} cols={PROJECT_COLS} href={`/projects/${p.id}`}>
+          <Row key={p.id} cols={cols} href={`/projects/${p.id}`}>
             <div className="min-w-0">
               <p className="font-semibold text-ink">{p.name}</p>
               <p className="font-mono text-xs text-muted">{p.project_code}</p>
@@ -359,6 +381,12 @@ function ProjectList({ rows }: { rows: any[] }) {
               <span className="whitespace-nowrap">{formatProjectDate(p.target_delivery_date)}</span>
               {due && <StatusPill tone={due.tone}>{due.label}</StatusPill>}
             </div>
+            {values && (
+              <p className="text-sm text-muted md:text-right">
+                <span className="md:hidden">มูลค่างาน </span>
+                {values.has(p.id) ? <span className="font-semibold tabular-nums text-ink">{formatBaht(values.get(p.id))}</span> : "-"}
+              </p>
+            )}
             <span className={`${linkText} hidden md:block md:text-right`}>เปิด</span>
           </Row>
         );

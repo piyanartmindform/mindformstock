@@ -1,4 +1,4 @@
-// Builds the LOCAL test database: live schema (structure only) -> Projects migration -> fake users -> fake data.
+// Builds the LOCAL test database: live schema (structure only) -> Projects + Quotations migrations -> fake users -> fake data.
 //
 //   npx supabase start                     (needs Docker Desktop)
 //   node scripts/local-test/setup-local-db.mjs
@@ -52,6 +52,7 @@ end $$;`);
 local("supabase/local/reset-public.sql");
 local(SCHEMA);
 local("supabase/migrations/20261219000000_projects_phase1.sql");
+local("supabase/migrations/20261220000000_quotations_phase2a.sql");
 
 // fake auth users via the LOCAL auth admin API (service key of the local stack only)
 for (const [role, u] of Object.entries(FAKE_USERS)) {

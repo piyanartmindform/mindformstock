@@ -11,6 +11,7 @@ import {
   isProjectStatus,
   type ProjectStatus,
 } from "@/lib/projects";
+import { formatBaht } from "@/lib/quotations";
 import { PageHeading, StatCard, Panel, StatusPill, EmptyState, btnPrimary, btnSecondary, linkText } from "./ui";
 
 export const dynamic = "force-dynamic";
@@ -29,6 +30,9 @@ type Row = {
 
 // one grid for the header and every row: stacked on mobile, table-like from md up
 const COLS = "md:grid md:grid-cols-[minmax(0,2.4fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.5fr)_56px] md:items-center md:gap-4";
+// admins also see the confirmed value (before VAT)
+const COLS_ADMIN =
+  "md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(110px,1fr)_56px] md:items-center md:gap-4";
 
 export default async function ProjectsPage({ searchParams }: { searchParams: { q?: string; status?: string } }) {
   const q = (searchParams.q ?? "").trim();
@@ -46,6 +50,14 @@ export default async function ProjectsPage({ searchParams }: { searchParams: { q
       .limit(500),
     supabase.rpc("mf_user_directory"),
   ]);
+  // confirmed quotation value per project: admins only (RLS gives others no rows; we don't even ask)
+  const { data: values } = isAdmin
+    ? await supabase.from("project_values_mf").select("project_id, value_before_vat")
+    : { data: null };
+  const valueOf = new Map<string, number>(
+    ((values ?? []) as { project_id: string; value_before_vat: number }[]).map((v) => [v.project_id, Number(v.value_before_vat)])
+  );
+  const cols = isAdmin ? COLS_ADMIN : COLS;
   const userName = new Map<string, string>(
     ((directory ?? []) as { id: string; full_name: string | null }[]).map((u) => [u.id, u.full_name ?? "-"])
   );
@@ -96,9 +108,17 @@ export default async function ProjectsPage({ searchParams }: { searchParams: { q
         }
       />
 
+      {!error && isAdmin && (
+        <StatCard
+          label="มูลค่างานรวม (ก่อน VAT)"
+          value={valueOf.size ? formatBaht(Array.from(valueOf.values()).reduce((n, v) => n + v, 0)) : "ยังไม่มีใบที่ยืนยัน"}
+          detail={`ยอดขายตามใบเสนอราคาที่ลูกค้ายืนยัน ${valueOf.size} โปรเจกต์`}
+          accent
+        />
+      )}
       {!error && (
         <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-3">
-          <StatCard label="โปรเจกต์ทั้งหมด" value={`${all.length} งาน`} detail="ทุกสถานะ" accent />
+          <StatCard label="โปรเจกต์ทั้งหมด" value={`${all.length} งาน`} detail="ทุกสถานะ" accent={!isAdmin} />
           <StatCard label="กำลังดำเนินงาน" value={`${countBy("in_progress")} งาน`} detail="งานที่กำลังทำ" />
           <StatCard label="เตรียมงาน" value={`${countBy("preparing")} งาน`} detail="รอเริ่มดำเนินการ" />
           <StatCard label="ใกล้หรือเลยกำหนดส่ง" value={`${dueSoon} งาน`} detail="ภายใน 7 วันหรือเลยกำหนด" />
@@ -153,11 +173,12 @@ export default async function ProjectsPage({ searchParams }: { searchParams: { q
           </EmptyState>
         ) : (
           <div className="overflow-hidden rounded-[11px] border border-line">
-            <div className={`hidden bg-[#f7f9fb] px-4 py-2.5 text-xs font-semibold text-muted ${COLS}`}>
+            <div className={`hidden bg-[#f7f9fb] px-4 py-2.5 text-xs font-semibold text-muted ${cols}`}>
               <span>โปรเจกต์ / ลูกค้า</span>
               <span>สถานะ</span>
               <span>ผู้รับผิดชอบ</span>
               <span>วันเริ่ม – กำหนดส่ง</span>
+              {isAdmin && <span className="text-right">มูลค่างาน</span>}
               <span />
             </div>
             <ul>
@@ -165,7 +186,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: { q
                 const due = dueState(p.target_delivery_date, p.status);
                 return (
                   <li key={p.id} className="border-t border-line first:border-t-0 md:first:border-t">
-                    <Link href={`/projects/${p.id}`} className={`block px-4 py-3.5 hover:bg-[#f0f8fc] active:bg-[#e7f4fc] ${COLS}`}>
+                    <Link href={`/projects/${p.id}`} className={`block px-4 py-3.5 hover:bg-[#f0f8fc] active:bg-[#e7f4fc] ${cols}`}>
                       <div className="flex items-start justify-between gap-3 md:block">
                         <div className="min-w-0">
                           <p className="font-semibold text-ink">{p.name}</p>
@@ -190,6 +211,16 @@ export default async function ProjectsPage({ searchParams }: { searchParams: { q
                         </span>
                         {due && <StatusPill tone={due.tone}>{due.label}</StatusPill>}
                       </div>
+                      {isAdmin && (
+                        <p className="mt-1 text-xs text-muted md:mt-0 md:text-right md:text-sm">
+                          <span className="md:hidden">มูลค่างาน </span>
+                          {valueOf.has(p.id) ? (
+                            <span className="font-semibold tabular-nums text-ink">{formatBaht(valueOf.get(p.id))}</span>
+                          ) : (
+                            "-"
+                          )}
+                        </p>
+                      )}
                       <span className={`hidden md:block md:text-right ${linkText}`}>เปิด</span>
                     </Link>
                   </li>
