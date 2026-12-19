@@ -98,7 +98,16 @@ export function CustomerDetailActions({ customerName, warrantyCount, stockOutCou
     if (!confirm(`ลบ "${customerName}" ออกจากรายชื่อ?`)) return;
     setDeleting(true);
     const supabase = createClient();
-    await supabase.from("customers_mf").delete().eq("id", customer.id);
+    const { error: deleteError } = await supabase.from("customers_mf").delete().eq("id", customer.id);
+    if (deleteError) {
+      setDeleting(false);
+      setError(
+        deleteError.code === "23503"
+          ? "ลบลูกค้านี้ไม่ได้ เพราะมีโปรเจกต์อ้างอิงอยู่ — เปลี่ยนสถานะโปรเจกต์เป็น \"ยกเลิก\" แทนการลบ"
+          : `ลบไม่สำเร็จ: ${deleteError.message}`
+      );
+      return;
+    }
     router.push("/customers");
     router.refresh();
   }
@@ -143,6 +152,10 @@ export function CustomerDetailActions({ customerName, warrantyCount, stockOutCou
           </div>
         )}
       </div>
+
+      {!editing && error && (
+        <p role="alert" className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>
+      )}
 
       {customer && !editing && (customer.contact_person || customer.phone || customer.address || customer.tax_id) && (
         <Card className="py-3 mt-3 space-y-1">

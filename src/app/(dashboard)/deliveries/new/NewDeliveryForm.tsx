@@ -7,6 +7,7 @@ import { resizeImage } from "@/lib/resizeImage";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { PhotoPicker } from "@/components/ui/PhotoPicker";
+import { friendlyDbError } from "@/lib/projects";
 
 interface Item {
   id: string;
@@ -39,11 +40,13 @@ const smallInput = "h-12 w-full rounded-xl border border-gray-300 bg-white px-3 
 export function NewDeliveryForm({
   customer,
   project,
+  projectId = null,
   items,
   defaultAddress,
 }: {
   customer: string;
   project: string | null;
+  projectId?: string | null;
   items: Item[];
   defaultAddress: string;
 }) {
@@ -83,6 +86,7 @@ export function NewDeliveryForm({
       .insert({
         customer_name: customer,
         project_name: project,
+        project_id: projectId,
         scheduled_date: fd.get("scheduled_date") || null,
         delivery_address: fd.get("delivery_address") || null,
         receiver_name: fd.get("receiver_name") || null,
@@ -93,7 +97,7 @@ export function NewDeliveryForm({
       })
       .select("id")
       .single();
-    if (insertError || !delivery) { setError(insertError?.message ?? "บันทึกไม่สำเร็จ"); setLoading(false); return; }
+    if (insertError || !delivery) { setError(insertError ? friendlyDbError(insertError) : "บันทึกไม่สำเร็จ"); setLoading(false); return; }
 
     const rows: { row: Record<string, unknown>; files: File[] }[] = [
       ...stockChosen.map((c) => ({

@@ -15,6 +15,7 @@ const navItems = [
   { href: "/warranty/register", label: "ลงทะเบียนประกัน", icon: "✍️" },
   { href: "/warranty/generate", label: "สร้าง QR Batch", icon: "🏷️", adminOnly: true },
   { href: "/customers", label: "ลูกค้า", icon: "👥" },
+  { href: "/projects", label: "โปรเจกต์", icon: "📁" },
   { href: "/reports", label: "รายงาน", icon: "📊" },
   { href: "/reports/cost", label: "สรุปต้นทุนสินค้า", icon: "💰", adminOnly: true },
   { href: "/settings", label: "ตั้งค่า", icon: "⚙️" },

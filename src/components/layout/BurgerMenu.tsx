@@ -9,6 +9,7 @@ const menuItems = [
   { href: "/deliveries", label: "รอบส่ง / ใบส่งงาน", icon: "🚚" },
   { href: "/conversions", label: "ใบแปลงสภาพ", icon: "🔧" },
   { href: "/customers", label: "รายชื่อลูกค้า", icon: "👥" },
+  { href: "/projects", label: "โปรเจกต์", icon: "📁" },
   { href: "/warranty/register", label: "ลงทะเบียนประกัน", icon: "✍️" },
   { href: "/warranty/generate", label: "สร้าง QR Batch", icon: "🏷️", adminOnly: true },
   { href: "/reports", label: "รายงาน", icon: "📊" },

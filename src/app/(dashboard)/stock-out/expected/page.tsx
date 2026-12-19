@@ -12,7 +12,7 @@ async function getExpected() {
   const supabase = createClient();
   const { data } = await supabase
     .from("stock_out_expected_mf")
-    .select("*, products_mf(id, name, model, unit, image_urls)")
+    .select("*, products_mf(id, name, model, unit, image_urls), project:projects_mf(id, project_code)")
     .order("created_at", { ascending: false })
     .limit(100);
   return data ?? [];
@@ -59,16 +59,42 @@ async function getPlanned(items: any[]): Promise<Planned> {
   return planned;
 }
 
+type Group = {
+  key: string;
+  customer: string;
+  project: string | null;
+  projectId: string | null;
+  projectCode: string | null;
+  items: any[];
+};
+
+// Linked rows group by project UUID; name grouping only for rows not linked to a project.
 function groupByCustomer(items: any[]) {
-  const groups = new Map<string, { customer: string; project: string | null; items: any[] }>();
+  const groups = new Map<string, Group>();
   for (const item of items) {
-    const key = `${item.customer_name}|${item.project_name ?? ""}`;
+    const key = item.project_id ? `pid:${item.project_id}` : `name:${item.customer_name}|${item.project_name ?? ""}`;
     if (!groups.has(key)) {
-      groups.set(key, { customer: item.customer_name, project: item.project_name, items: [] });
+      groups.set(key, {
+        key,
+        customer: item.customer_name,
+        project: item.project_name,
+        projectId: item.project_id ?? null,
+        projectCode: item.project?.project_code ?? null,
+        items: [],
+      });
     }
     groups.get(key)!.items.push(item);
   }
   return Array.from(groups.values());
+}
+
+// query string that opens a form for the same customer + project (UUID when linked)
+function groupParams(group: Group): string {
+  return new URLSearchParams(
+    group.projectId
+      ? { customer: group.customer, projectId: group.projectId }
+      : { customer: group.customer, ...(group.project ? { project: group.project } : {}) }
+  ).toString();
 }
 
 function RegisterStatus({ item, registeredCounts }: { item: any; registeredCounts: Map<string, number> }) {
@@ -112,7 +138,7 @@ function RoundChips({ item, planned }: { item: any; planned: Planned }) {
 }
 
 // create-round button only while something in the group is not in a round yet
-function CreateRoundLink({ group, planned }: { group: { customer: string; project: string | null; items: any[] }; planned: Planned }) {
+function CreateRoundLink({ group, planned }: { group: Group; planned: Planned }) {
   const left = group.items.reduce(
     (n: number, i: any) => n + Math.max(0, i.expected_quantity - (planned.get(i.id)?.qty ?? 0)),
     0
@@ -122,10 +148,7 @@ function CreateRoundLink({ group, planned }: { group: { customer: string; projec
   }
   return (
     <Link
-      href={`/deliveries/new?${new URLSearchParams({
-        customer: group.customer,
-        ...(group.project ? { project: group.project } : {}),
-      }).toString()}`}
+      href={`/deliveries/new?${groupParams(group)}`}
       className="inline-flex items-center justify-center h-8 px-2.5 rounded-lg border text-xs font-medium border-sky-300 bg-sky-50 text-sky-800 active:bg-sky-100"
     >
       🚚 สร้างรอบส่ง
@@ -167,18 +190,20 @@ export default async function ExpectedStockOutPage() {
       ) : (
         <div className="space-y-6">
           {openGroups.map((group) => (
-            <div key={`open-${group.customer}-${group.project}`}>
+            <div key={`open-${group.key}`}>
               <div className="flex items-center justify-between gap-2 mb-2">
                 <h2 className="font-semibold text-gray-900">
                   {group.customer}{group.project ? ` · ${group.project}` : ""}
+                  {group.projectId && (
+                    <Link href={`/projects/${group.projectId}`} className="ml-2 align-middle text-xs font-mono font-normal text-brand">
+                      {group.projectCode ?? "โปรเจกต์"}
+                    </Link>
+                  )}
                 </h2>
                 {role === "admin" && (
                   <div className="flex items-center gap-2 shrink-0">
                   <Link
-                    href={`/stock-out/expected/new?${new URLSearchParams({
-                      customer: group.customer,
-                      ...(group.project ? { project: group.project } : {}),
-                    }).toString()}`}
+                    href={`/stock-out/expected/new?${groupParams(group)}`}
                     className="inline-flex items-center justify-center h-8 px-2.5 rounded-lg border text-xs font-medium border-gray-300 bg-white text-gray-700 active:bg-gray-100"
                   >
                     + เพิ่มสินค้า
@@ -251,7 +276,7 @@ export default async function ExpectedStockOutPage() {
               <h2 className="text-sm font-semibold text-gray-500 mb-2">ปิดรายการแล้ว</h2>
               <div className="space-y-5">
                 {closedGroups.map((group) => (
-                  <div key={`closed-${group.customer}-${group.project}`}>
+                  <div key={`closed-${group.key}`}>
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <h3 className="font-medium text-gray-700 text-sm">
                         {group.customer}{group.project ? ` · ${group.project}` : ""}

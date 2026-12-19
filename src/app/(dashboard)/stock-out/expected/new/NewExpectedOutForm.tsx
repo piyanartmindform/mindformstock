@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { CustomerCombobox } from "@/components/ui/CustomerCombobox";
 import { ProductPicker } from "@/components/ui/ProductPicker";
+import { ProjectField } from "@/components/ui/ProjectField";
+import { friendlyDbError } from "@/lib/projects";
 
 interface Product {
   id: string;
@@ -21,15 +23,18 @@ export function NewExpectedOutForm({
   products,
   defaultCustomer = "",
   defaultProject = "",
+  defaultProjectId = "",
 }: {
   products: Product[];
   defaultCustomer?: string;
   defaultProject?: string;
+  defaultProjectId?: string;
 }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [rows, setRows] = useState([{ key: 0, productId: "", qty: "" }]);
+  const [customerInput, setCustomerInput] = useState(defaultCustomer);
 
   const patchRow = (key: number, p: Partial<{ productId: string; qty: string }>) =>
     setRows((r) => r.map((x) => (x.key === key ? { ...x, ...p } : x)));
@@ -53,12 +58,13 @@ export function NewExpectedOutForm({
         expected_quantity: Number(r.qty),
         customer_name: fd.get("customer_name"),
         project_name: fd.get("project_name") || null,
+        project_id: fd.get("project_id") || null,
         note: fd.get("note") || null,
         created_by: user?.id ?? null,
       }))
     );
 
-    if (insertError) { setError(insertError.message); setLoading(false); return; }
+    if (insertError) { setError(friendlyDbError(insertError)); setLoading(false); return; }
 
     router.push("/stock-out/expected");
     router.refresh();
@@ -110,8 +116,14 @@ export function NewExpectedOutForm({
         </button>
       </div>
 
-      <CustomerCombobox label="ชื่อลูกค้า" name="customer_name" defaultValue={defaultCustomer} required />
-      <Input label="ชื่อโปรเจค" name="project_name" defaultValue={defaultProject} placeholder="ชื่อโครงการ (ถ้ามี)" />
+      <CustomerCombobox
+        label="ชื่อลูกค้า"
+        name="customer_name"
+        defaultValue={defaultCustomer}
+        required
+        onValueChange={setCustomerInput}
+      />
+      <ProjectField customerName={customerInput} defaultProjectId={defaultProjectId} defaultProjectName={defaultProject} />
 
       <div className="flex flex-col gap-1.5">
         <label className="text-sm font-medium text-gray-700">หมายเหตุ</label>

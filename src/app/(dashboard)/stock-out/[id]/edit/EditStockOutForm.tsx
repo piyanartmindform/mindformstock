@@ -6,11 +6,16 @@ import { createClient } from "@/lib/supabase/client";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { CustomerCombobox } from "@/components/ui/CustomerCombobox";
+import { ProjectField } from "@/components/ui/ProjectField";
+import { friendlyDbError } from "@/lib/projects";
 
 export function EditStockOutForm({ item }: { item: any }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [customerInput, setCustomerInput] = useState<string>(item.customer_name ?? "");
+  // a stock-out made from an expected item keeps that item's project link
+  const projectLocked = Boolean(item.stock_out_expected_id && item.project_id);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -31,13 +36,14 @@ export function EditStockOutForm({ item }: { item: any }) {
         sold_date: fd.get("sold_date") as string,
         customer_name: fd.get("customer_name") as string,
         project_name: (fd.get("project_name") as string) || null,
+        project_id: (fd.get("project_id") as string) || null,
         price: fd.get("price") ? Number(fd.get("price")) : null,
         notes: (fd.get("notes") as string) || null,
       })
       .eq("id", item.id);
 
     if (updateError) {
-      setError(updateError.message);
+      setError(friendlyDbError(updateError));
       setLoading(false);
       return;
     }
@@ -47,7 +53,9 @@ export function EditStockOutForm({ item }: { item: any }) {
     const newProject = ((fd.get("project_name") as string) || "").trim();
     const namesChanged =
       newCustomer !== (item.customer_name ?? "") || newProject !== (item.project_name ?? "");
-    if (namesChanged && fd.get("propagate")) {
+    // Picking/removing a project link is not a rename; don't relabel other rows by name.
+    const linkChanged = ((fd.get("project_id") as string) || "") !== (item.project_id ?? "");
+    if (namesChanged && !linkChanged && fd.get("propagate")) {
       const { error: renameError } = await supabase.rpc("rename_customer_project", {
         p_old_customer: item.customer_name,
         p_old_project: item.project_name ?? "",
@@ -55,7 +63,7 @@ export function EditStockOutForm({ item }: { item: any }) {
         p_new_project: newProject,
       });
       if (renameError) {
-        setError(`บันทึกรายการนี้แล้ว แต่เปลี่ยนชื่อที่อื่นไม่สำเร็จ: ${renameError.message}`);
+        setError(`บันทึกรายการนี้แล้ว แต่เปลี่ยนชื่อที่อื่นไม่สำเร็จ: ${friendlyDbError(renameError)}`);
         setLoading(false);
         return;
       }
@@ -104,13 +112,19 @@ export function EditStockOutForm({ item }: { item: any }) {
         name="customer_name"
         required
         defaultValue={item.customer_name ?? ""}
+        onValueChange={setCustomerInput}
       />
-      <Input
-        label="ชื่อโปรเจค"
-        name="project_name"
-        defaultValue={item.project_name ?? ""}
-        placeholder="ชื่อโครงการ (ถ้ามี)"
+      <ProjectField
+        customerName={customerInput}
+        defaultProjectId={item.project_id ?? ""}
+        defaultProjectName={item.project_name ?? ""}
+        readOnly={projectLocked}
       />
+      {projectLocked && (
+        <p className="-mt-2 text-xs text-gray-500">
+          โปรเจกต์: {item.project_name} — ตามรายการรอส่งที่ใช้ตัดสต็อก (แก้ที่รายการรอส่ง)
+        </p>
+      )}
       <label className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
         <input type="checkbox" name="propagate" defaultChecked className="mt-0.5 h-5 w-5 shrink-0" />
         <span>

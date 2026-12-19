@@ -16,10 +16,23 @@ async function getExpected(id: string) {
   const supabase = createClient();
   const { data } = await supabase
     .from("stock_out_expected_mf")
-    .select("id, product_id, expected_quantity, sold_quantity, customer_name, project_name, status")
+    .select("id, product_id, expected_quantity, sold_quantity, customer_name, project_name, project_id, status")
     .eq("id", id)
     .maybeSingle();
   return data;
+}
+
+// Prefill from a project page shortcut (?project=<uuid>)
+async function getProjectPrefill(id: string) {
+  const supabase = createClient();
+  const { data } = await supabase
+    .from("projects_mf")
+    .select("id, name, customers_mf(name)")
+    .eq("id", id)
+    .maybeSingle();
+  if (!data) return null;
+  const customer = (data as any).customers_mf?.name as string | undefined;
+  return customer ? { id: data.id as string, name: data.name as string, customer } : null;
 }
 
 async function getOpenExpectedCount() {
@@ -34,10 +47,11 @@ async function getOpenExpectedCount() {
 export default async function NewStockOutPage({
   searchParams,
 }: {
-  searchParams: { product?: string; expected?: string };
+  searchParams: { product?: string; expected?: string; project?: string };
 }) {
   const [products, openExpectedCount] = await Promise.all([getProducts(), getOpenExpectedCount()]);
   const expected = searchParams.expected ? await getExpected(searchParams.expected) : null;
+  const project = !expected && searchParams.project ? await getProjectPrefill(searchParams.project) : null;
 
   return (
     <div className="p-4 max-w-lg mx-auto w-full">
@@ -54,6 +68,9 @@ export default async function NewStockOutPage({
         products={products}
         defaultProductId={expected?.product_id ?? searchParams.product}
         expected={expected}
+        defaultCustomer={project?.customer}
+        defaultProjectId={project?.id}
+        defaultProjectName={project?.name}
       />
     </div>
   );
