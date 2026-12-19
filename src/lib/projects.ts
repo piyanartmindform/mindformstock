@@ -10,7 +10,7 @@ export const PROJECT_STATUS_LABEL: Record<ProjectStatus, string> = {
 };
 
 export const PROJECT_STATUS_BADGE: Record<ProjectStatus, "gray" | "warning" | "info" | "success" | "danger"> = {
-  preparing: "gray",
+  preparing: "warning",
   in_progress: "info",
   delivered: "success",
   closed: "gray",

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUserRole } from "@/lib/auth";
 import { ProjectForm } from "../ProjectForm";
+import { PageHeading, Panel, linkText } from "../ui";
 
 export const dynamic = "force-dynamic";
 
@@ -20,14 +21,14 @@ export default async function NewProjectPage({ searchParams }: { searchParams: {
   const preselect = (customers ?? []).find((c) => c.id === searchParams.customer)?.id ?? "";
 
   return (
-    <div className="p-4 max-w-lg mx-auto w-full">
-      <div className="pt-2 mb-6">
-        <Link href="/projects" className="text-sm text-brand block mb-2">← โปรเจกต์</Link>
-        <h1 className="text-xl font-bold text-gray-900">สร้างโปรเจกต์</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          เปิดโปรเจกต์หลังลูกค้ายืนยันงาน — รหัสโปรเจกต์จะถูกสร้างให้อัตโนมัติเมื่อบันทึก
-        </p>
-      </div>
+    <div className="mx-auto w-full max-w-4xl space-y-5 px-3 pb-8 pt-5 sm:px-5 md:px-8 md:pt-7">
+      <Link href="/projects" className={linkText}>← โปรเจกต์</Link>
+      <PageHeading
+        eyebrow="PROJECTS / NEW"
+        title="สร้างโปรเจกต์"
+        sub="เปิดโปรเจกต์หลังลูกค้ายืนยันงาน — รหัสโปรเจกต์จะถูกสร้างให้อัตโนมัติเมื่อบันทึก"
+      />
+      <Panel>
       <ProjectForm
         customers={customers ?? []}
         users={users ?? []}
@@ -40,7 +41,9 @@ export default async function NewProjectPage({ searchParams }: { searchParams: {
           responsible_user_id: "",
           notes: "",
         }}
+        cancelHref="/projects"
       />
+      </Panel>
     </div>
   );
 }

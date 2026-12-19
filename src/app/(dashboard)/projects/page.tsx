@@ -1,8 +1,6 @@
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUserRole } from "@/lib/auth";
-import { Card } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/Badge";
 import {
   PROJECT_STATUSES,
   PROJECT_STATUS_BADGE,
@@ -13,6 +11,7 @@ import {
   isProjectStatus,
   type ProjectStatus,
 } from "@/lib/projects";
+import { PageHeading, StatCard, Panel, StatusPill, EmptyState, btnPrimary, btnSecondary, linkText } from "./ui";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +27,9 @@ type Row = {
   customer: { name: string } | null;
 };
 
+// one grid for the header and every row: stacked on mobile, table-like from md up
+const COLS = "md:grid md:grid-cols-[minmax(0,2.4fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.5fr)_56px] md:items-center md:gap-4";
+
 export default async function ProjectsPage({ searchParams }: { searchParams: { q?: string; status?: string } }) {
   const q = (searchParams.q ?? "").trim();
   const status = isProjectStatus(searchParams.status) ? searchParams.status : "";
@@ -35,21 +37,28 @@ export default async function ProjectsPage({ searchParams }: { searchParams: { q
   const role = await getCurrentUserRole();
   const isAdmin = role === "admin";
 
-  let query = supabase
-    .from("projects_mf")
-    .select(
-      "id, project_code, name, status, start_date, target_delivery_date, updated_at, responsible_user_id, customer:customers_mf(name)"
-    )
-    .limit(500);
-  if (status) query = query.eq("status", status);
-  const [{ data, error }, { data: directory }] = await Promise.all([query, supabase.rpc("mf_user_directory")]);
+  const [{ data, error }, { data: directory }] = await Promise.all([
+    supabase
+      .from("projects_mf")
+      .select(
+        "id, project_code, name, status, start_date, target_delivery_date, updated_at, responsible_user_id, customer:customers_mf(name)"
+      )
+      .limit(500),
+    supabase.rpc("mf_user_directory"),
+  ]);
   const userName = new Map<string, string>(
     ((directory ?? []) as { id: string; full_name: string | null }[]).map((u) => [u.id, u.full_name ?? "-"])
   );
-  const responsibleName = (p: Row) => (p.responsible_user_id ? userName.get(p.responsible_user_id) ?? "-" : "-");
+  const responsibleName = (p: Row) => (p.responsible_user_id ? userName.get(p.responsible_user_id) ?? "-" : "ยังไม่ระบุ");
+
+  const all = (data ?? []) as unknown as Row[];
+  // summary counts come from every project the user can read, not from the current filter
+  const countBy = (s: ProjectStatus) => all.filter((p) => p.status === s).length;
+  const dueSoon = all.filter((p) => dueState(p.target_delivery_date, p.status)).length;
 
   const needle = q.toLowerCase();
-  const rows = ((data ?? []) as unknown as Row[])
+  const rows = all
+    .filter((p) => !status || p.status === status)
     .filter(
       (p) =>
         !needle ||
@@ -73,144 +82,127 @@ export default async function ProjectsPage({ searchParams }: { searchParams: { q
   const filtered = Boolean(q || status);
 
   return (
-    <div className="p-4 max-w-5xl mx-auto w-full space-y-4 pb-24 md:pb-8">
-      <div className="pt-2 flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">โปรเจกต์</h1>
-          <p className="text-gray-500 text-sm">
-            {error ? "โหลดข้อมูลไม่สำเร็จ" : `${rows.length} โปรเจกต์${filtered ? " (ตามตัวกรอง)" : ""}`}
-          </p>
-        </div>
-        {isAdmin && (
-          <Link
-            href="/projects/new"
-            className="hidden md:inline-flex h-12 items-center rounded-xl bg-brand px-4 font-medium text-white hover:bg-brand-600"
-          >
-            + สร้างโปรเจกต์
-          </Link>
-        )}
-      </div>
+    <div className="mx-auto w-full max-w-6xl space-y-5 px-3 pb-28 pt-5 sm:px-5 md:px-8 md:pb-10 md:pt-7">
+      <PageHeading
+        eyebrow="PROJECTS"
+        title="โปรเจกต์"
+        sub="ติดตามงานของลูกค้าตั้งแต่ยืนยันงานจนถึงส่งมอบ"
+        actions={
+          isAdmin && (
+            <Link href="/projects/new" className={`${btnPrimary} hidden md:inline-flex`}>
+              + สร้างโปรเจกต์
+            </Link>
+          )
+        }
+      />
 
-      <form method="get" className="flex flex-col gap-2 sm:flex-row">
-        <input
-          type="search"
-          name="q"
-          defaultValue={q}
-          placeholder="ค้นหารหัส ชื่อโปรเจกต์ หรือชื่อลูกค้า"
-          aria-label="ค้นหาโปรเจกต์"
-          className="h-12 w-full sm:flex-1 rounded-xl border border-gray-300 bg-white px-4 text-base focus:outline-none focus:ring-2 focus:ring-brand"
-        />
-        <div className="flex gap-2">
-          <select
-            name="status"
-            defaultValue={status}
-            aria-label="กรองสถานะ"
-            className="h-12 flex-1 rounded-xl border border-gray-300 bg-white px-3 text-base focus:outline-none focus:ring-2 focus:ring-brand sm:w-48"
-          >
-            <option value="">ทุกสถานะ</option>
-            {PROJECT_STATUSES.map((s) => (
-              <option key={s} value={s}>{PROJECT_STATUS_LABEL[s]}</option>
-            ))}
-          </select>
-          <button type="submit" className="h-12 rounded-xl border border-gray-300 bg-white px-4 font-medium text-gray-700 hover:bg-gray-50">
-            ค้นหา
-          </button>
+      {!error && (
+        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-3">
+          <StatCard label="โปรเจกต์ทั้งหมด" value={`${all.length} งาน`} detail="ทุกสถานะ" accent />
+          <StatCard label="กำลังดำเนินงาน" value={`${countBy("in_progress")} งาน`} detail="งานที่กำลังทำ" />
+          <StatCard label="เตรียมงาน" value={`${countBy("preparing")} งาน`} detail="รอเริ่มดำเนินการ" />
+          <StatCard label="ใกล้หรือเลยกำหนดส่ง" value={`${dueSoon} งาน`} detail="ภายใน 7 วันหรือเลยกำหนด" />
         </div>
-      </form>
-
-      {error ? (
-        <Card className="border-red-200 bg-red-50 text-sm text-red-700">
-          โหลดรายการโปรเจกต์ไม่สำเร็จ: {error.message} — ลองรีเฟรชหน้าอีกครั้ง
-        </Card>
-      ) : rows.length === 0 ? (
-        <div className="text-center py-16">
-          <p className="text-4xl mb-3">📁</p>
-          <p className="text-gray-700 font-medium">{filtered ? "ไม่พบโปรเจกต์ที่ตรงกับการค้นหา" : "ยังไม่มีโปรเจกต์"}</p>
-          <p className="text-gray-500 text-sm mt-1">
-            {filtered ? (
-              <Link href="/projects" className="text-brand">ล้างตัวกรอง</Link>
-            ) : isAdmin ? (
-              "เริ่มจากกด \u201cสร้างโปรเจกต์\u201d แล้วเลือกลูกค้าที่มีอยู่"
-            ) : (
-              "Admin เป็นผู้สร้างโปรเจกต์"
-            )}
-          </p>
-        </div>
-      ) : (
-        <>
-          {/* mobile / tablet: cards */}
-          <div className="space-y-2 lg:hidden">
-            {rows.map((p) => {
-              const due = dueState(p.target_delivery_date, p.status);
-              return (
-                <Link key={p.id} href={`/projects/${p.id}`} className="block">
-                  <Card className="py-3 active:bg-gray-50">
-                    <div className="flex items-start justify-between gap-2">
-                      <p className="text-xs font-mono text-gray-500">{p.project_code}</p>
-                      <Badge variant={PROJECT_STATUS_BADGE[p.status]}>{PROJECT_STATUS_LABEL[p.status]}</Badge>
-                    </div>
-                    <p className="font-medium text-gray-900 mt-1">{p.name}</p>
-                    <p className="text-sm text-gray-600">{p.customer?.name ?? "-"}</p>
-                    <p className="text-xs text-gray-500 mt-1">
-                      กำหนดส่ง {formatProjectDate(p.target_delivery_date)}
-                      {p.responsible_user_id ? ` · ${responsibleName(p)}` : ""}
-                    </p>
-                    {due && <Badge variant={due.tone} className="mt-2">{due.label}</Badge>}
-                  </Card>
-                </Link>
-              );
-            })}
-          </div>
-
-          {/* desktop: table */}
-          <div className="hidden lg:block overflow-hidden rounded-2xl border border-gray-200 bg-white">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-gray-50 text-xs text-gray-500">
-                <tr>
-                  <th className="px-4 py-3 font-medium">รหัส / โปรเจกต์</th>
-                  <th className="px-4 py-3 font-medium">ลูกค้า</th>
-                  <th className="px-4 py-3 font-medium">สถานะ</th>
-                  <th className="px-4 py-3 font-medium">ผู้รับผิดชอบ</th>
-                  <th className="px-4 py-3 font-medium">เริ่ม</th>
-                  <th className="px-4 py-3 font-medium">กำหนดส่ง</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((p) => {
-                  const due = dueState(p.target_delivery_date, p.status);
-                  return (
-                    <tr key={p.id} className="border-t border-gray-100 hover:bg-sky-50">
-                      <td className="px-4 py-3">
-                        <Link href={`/projects/${p.id}`} className="block">
-                          <span className="block font-mono text-xs text-gray-500">{p.project_code}</span>
-                          <span className="font-medium text-gray-900">{p.name}</span>
-                        </Link>
-                      </td>
-                      <td className="px-4 py-3 text-gray-700">{p.customer?.name ?? "-"}</td>
-                      <td className="px-4 py-3">
-                        <Badge variant={PROJECT_STATUS_BADGE[p.status]}>{PROJECT_STATUS_LABEL[p.status]}</Badge>
-                      </td>
-                      <td className="px-4 py-3 text-gray-700">{responsibleName(p)}</td>
-                      <td className="px-4 py-3 text-gray-700 whitespace-nowrap">{formatProjectDate(p.start_date)}</td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <span className="text-gray-700">{formatProjectDate(p.target_delivery_date)}</span>
-                        {due && <Badge variant={due.tone} className="ml-2">{due.label}</Badge>}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </>
       )}
 
+      <Panel>
+        <form method="get" className="mb-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+          <input
+            type="search"
+            name="q"
+            defaultValue={q}
+            placeholder="ค้นหาโปรเจกต์ ลูกค้า หรือรหัส"
+            aria-label="ค้นหาโปรเจกต์"
+            className="h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink placeholder:text-[#8793a2] focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] sm:w-auto sm:min-w-[220px] sm:max-w-sm sm:flex-1"
+          />
+          <div className="flex gap-2.5">
+            <select
+              name="status"
+              defaultValue={status}
+              aria-label="กรองสถานะ"
+              className="h-12 flex-1 rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] sm:w-44 sm:flex-none"
+            >
+              <option value="">ทุกสถานะ</option>
+              {PROJECT_STATUSES.map((s) => (
+                <option key={s} value={s}>{PROJECT_STATUS_LABEL[s]}</option>
+              ))}
+            </select>
+            <button type="submit" className={`${btnSecondary} h-12`}>ค้นหา</button>
+          </div>
+          <p className="text-sm text-muted sm:ml-auto">
+            {error ? "โหลดข้อมูลไม่สำเร็จ" : `${rows.length} โปรเจกต์${filtered ? " (ตามตัวกรอง)" : ""}`}
+          </p>
+        </form>
+
+        {error ? (
+          <p role="alert" className="rounded-[10px] border border-[#f3c9c5] bg-[#fdebe9] px-4 py-3 text-sm text-[#9b2f29]">
+            โหลดรายการโปรเจกต์ไม่สำเร็จ: {error.message} — ลองรีเฟรชหน้าอีกครั้ง
+          </p>
+        ) : rows.length === 0 ? (
+          <EmptyState>
+            <p className="font-medium text-ink">{filtered ? "ไม่พบโปรเจกต์ที่ตรงกับการค้นหา" : "ยังไม่มีโปรเจกต์"}</p>
+            <p className="mt-1">
+              {filtered ? (
+                <Link href="/projects" className={linkText}>ล้างตัวกรอง</Link>
+              ) : isAdmin ? (
+                "เริ่มจากกด \u201cสร้างโปรเจกต์\u201d แล้วเลือกลูกค้าที่มีอยู่"
+              ) : (
+                "Admin เป็นผู้สร้างโปรเจกต์"
+              )}
+            </p>
+          </EmptyState>
+        ) : (
+          <div className="overflow-hidden rounded-[11px] border border-line">
+            <div className={`hidden bg-[#f7f9fb] px-4 py-2.5 text-xs font-semibold text-muted ${COLS}`}>
+              <span>โปรเจกต์ / ลูกค้า</span>
+              <span>สถานะ</span>
+              <span>ผู้รับผิดชอบ</span>
+              <span>วันเริ่ม – กำหนดส่ง</span>
+              <span />
+            </div>
+            <ul>
+              {rows.map((p) => {
+                const due = dueState(p.target_delivery_date, p.status);
+                return (
+                  <li key={p.id} className="border-t border-line first:border-t-0 md:first:border-t">
+                    <Link href={`/projects/${p.id}`} className={`block px-4 py-3.5 hover:bg-[#f0f8fc] active:bg-[#e7f4fc] ${COLS}`}>
+                      <div className="flex items-start justify-between gap-3 md:block">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-ink">{p.name}</p>
+                          <p className="mt-0.5 text-xs text-muted">
+                            <span className="font-mono">{p.project_code}</span> · {p.customer?.name ?? "-"}
+                          </p>
+                        </div>
+                        <StatusPill tone={PROJECT_STATUS_BADGE[p.status]} className="md:hidden">
+                          {PROJECT_STATUS_LABEL[p.status]}
+                        </StatusPill>
+                      </div>
+                      <div className="hidden md:block">
+                        <StatusPill tone={PROJECT_STATUS_BADGE[p.status]}>{PROJECT_STATUS_LABEL[p.status]}</StatusPill>
+                      </div>
+                      <p className="mt-1.5 text-xs text-muted md:mt-0 md:text-sm md:text-ink">
+                        <span className="md:hidden">ผู้รับผิดชอบ </span>
+                        {responsibleName(p)}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted md:mt-0 md:text-sm md:text-ink">
+                        <span className="whitespace-nowrap">
+                          {formatProjectDate(p.start_date)} – {formatProjectDate(p.target_delivery_date)}
+                        </span>
+                        {due && <StatusPill tone={due.tone}>{due.label}</StatusPill>}
+                      </div>
+                      <span className={`hidden md:block md:text-right ${linkText}`}>เปิด</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </Panel>
+
       {isAdmin && (
-        <div className="md:hidden fixed bottom-16 inset-x-0 p-4 bg-gradient-to-t from-gray-50 via-gray-50">
-          <Link
-            href="/projects/new"
-            className="flex h-12 w-full items-center justify-center rounded-xl bg-brand font-medium text-white active:bg-brand-700"
-          >
+        <div className="fixed inset-x-0 bottom-16 bg-gradient-to-t from-gray-50 via-gray-50 p-4 md:hidden">
+          <Link href="/projects/new" className={`${btnPrimary} h-12 w-full`}>
             + สร้างโปรเจกต์
           </Link>
         </div>

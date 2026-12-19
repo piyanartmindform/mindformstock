@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUserRole } from "@/lib/auth";
 import { ProjectForm } from "../../ProjectForm";
+import { PageHeading, Panel, linkText } from "../../ui";
 import type { Project } from "@/types/database";
 
 export const dynamic = "force-dynamic";
@@ -25,15 +26,14 @@ export default async function EditProjectPage({ params }: { params: { id: string
   const hasLinkedRecords = (expected.count ?? 0) + (outs.count ?? 0) + (deliveries.count ?? 0) > 0;
 
   return (
-    <div className="p-4 max-w-lg mx-auto w-full">
-      <div className="pt-2 mb-6">
-        <Link href={`/projects/${project.id}`} className="text-sm text-brand block mb-2">← กลับ</Link>
-        <p className="font-mono text-xs text-gray-500">{project.project_code}</p>
-        <h1 className="text-xl font-bold text-gray-900">แก้ไขโปรเจกต์</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          แก้ชื่อโปรเจกต์ที่นี่จะไม่ย้อนไปแก้ชื่อในเอกสาร/ประวัติเดิมที่บันทึกไว้แล้ว
-        </p>
-      </div>
+    <div className="mx-auto w-full max-w-4xl space-y-5 px-3 pb-8 pt-5 sm:px-5 md:px-8 md:pt-7">
+      <Link href={`/projects/${project.id}`} className={linkText}>← กลับไปที่โปรเจกต์</Link>
+      <PageHeading
+        eyebrow={<span className="font-mono">{project.project_code}</span>}
+        title="แก้ไขโปรเจกต์"
+        sub="แก้ชื่อโปรเจกต์ที่นี่จะไม่ย้อนไปแก้ชื่อในเอกสาร/ประวัติเดิมที่บันทึกไว้แล้ว"
+      />
+      <Panel>
       <ProjectForm
         customers={customers ?? []}
         users={users ?? []}
@@ -49,7 +49,9 @@ export default async function EditProjectPage({ params }: { params: { id: string
           responsible_user_id: project.responsible_user_id ?? "",
           notes: project.notes ?? "",
         }}
+        cancelHref={`/projects/${project.id}`}
       />
+      </Panel>
     </div>
   );
 }

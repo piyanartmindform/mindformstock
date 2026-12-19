@@ -9,6 +9,10 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        // neutral text/border tokens used by the Projects screens (approved prototype)
+        ink: "#172436",
+        muted: "#687789",
+        line: "#e5eaf0",
         brand: {
           DEFAULT: "#2B9ED4",
           50: "#EBF6FC",

@@ -135,3 +135,27 @@ test("project search controls are at least 48px tall (touch target)", async ({ p
   const btn = await page.getByRole("button", { name: "ค้นหา", exact: true }).boundingBox();
   expect(btn?.height).toBeGreaterThanOrEqual(48);
 });
+
+test("project list shows real summary counts and no money figures (UX revision)", async ({ page }) => {
+  await login(page, STAFF);
+  await page.goto("/projects");
+  for (const label of ["โปรเจกต์ทั้งหมด", "กำลังดำเนินงาน", "เตรียมงาน", "ใกล้หรือเลยกำหนดส่ง"]) {
+    await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
+  }
+  await expect(page.getByText("฿")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /งานทดสอบ ชั้น 1/ }).first()).toBeVisible();
+});
+
+test("project detail tabs list only records linked to this project (UX revision)", async ({ page }) => {
+  await login(page, STAFF);
+  await page.goto(`/projects/${ID.projectP1}?tab=expected`);
+  await expect(page.getByRole("link", { name: "รายการรอส่ง" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText("โต๊ะทดสอบ P1 · T-1")).toHaveCount(2);
+  await expect(page.getByText(/เก้าอี้ทดสอบ P2|ตู้ทดสอบ เดิม/)).toHaveCount(0);
+  await page.goto(`/projects/${ID.projectP1}?tab=deliveries`);
+  await expect(page.getByText("DN-TEST-0001")).toBeVisible();
+  await page.goto(`/projects/${ID.projectP1}?tab=sales`);
+  await expect(page.getByText("โต๊ะทดสอบ P1 · T-1")).toHaveCount(1);
+  await expect(page.getByText("ตู้ทดสอบ เดิม")).toHaveCount(0);
+  await expect(page.getByText("฿")).toHaveCount(0);
+});
