@@ -283,7 +283,7 @@ export function ProjectForm({
         </div>
       )}
 
-      <div className="fixed bottom-16 left-0 right-0 z-30 flex gap-2 border-t border-line bg-white p-3 md:static md:mt-6 md:justify-end md:border-t md:bg-transparent md:px-0 md:pb-0 md:pt-5">
+      <div className="fixed bottom-above-nav left-0 right-0 z-30 flex gap-2 border-t border-line bg-white p-3 md:static md:mt-6 md:justify-end md:border-t md:bg-transparent md:px-0 md:pb-0 md:pt-5">
         <Link href={cancelHref} className="hidden min-h-[48px] items-center justify-center rounded-[9px] border border-line bg-white px-5 text-sm font-semibold text-ink hover:bg-[#f1f7fb] md:inline-flex">
           ยกเลิก
         </Link>

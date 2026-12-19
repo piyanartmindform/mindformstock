@@ -201,7 +201,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: { q
       </Panel>
 
       {isAdmin && (
-        <div className="fixed inset-x-0 bottom-16 bg-gradient-to-t from-gray-50 via-gray-50 p-4 md:hidden">
+        <div className="fixed inset-x-0 bottom-above-nav bg-gradient-to-t from-gray-50 via-gray-50 p-4 md:hidden">
           <Link href="/projects/new" className={`${btnPrimary} h-12 w-full`}>
             + สร้างโปรเจกต์
           </Link>
