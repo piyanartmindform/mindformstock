@@ -12,6 +12,8 @@ import {
   NavIcon,
   activeHref,
   allItems,
+  groupOf,
+  useOpenGroups,
   visibleGroups,
   type NavItem,
 } from "./navConfig";
@@ -25,6 +27,7 @@ export function BurgerMenu({ isAdmin }: { isAdmin: boolean }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const groups = useMemo(() => visibleGroups(isAdmin), [isAdmin]);
   const current = activeHref(pathname, allItems(groups));
+  const { isOpen, toggle } = useOpenGroups(groupOf(groups, current));
 
   useEffect(() => setOpen(false), [pathname]);
 
@@ -119,14 +122,26 @@ export function BurgerMenu({ isAdmin }: { isAdmin: boolean }) {
 
               <nav className="flex-1 overflow-y-auto overscroll-contain px-3 py-3">
                 {link(NAV_HOME)}
-                {groups.map((g) => (
-                  <div key={g.id} className="pt-3">
-                    <p className="px-3 pb-1 text-xs font-semibold uppercase tracking-wide text-[#7a8798]">
-                      {g.label}
-                    </p>
-                    <div className="space-y-0.5">{g.items.map(link)}</div>
-                  </div>
-                ))}
+                {groups.map((g) => {
+                  const groupOpen = isOpen(g.id);
+                  return (
+                    <div key={g.id} className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => toggle(g.id)}
+                        aria-expanded={groupOpen}
+                        aria-controls={`m-nav-group-${g.id}`}
+                        className="flex min-h-[48px] w-full items-center justify-between rounded-[10px] px-3 text-left text-sm font-semibold text-[#56657a] active:bg-gray-100"
+                      >
+                        <span>{g.label}</span>
+                        <NavIcon name="chevronDown" className={cn("h-4 w-4 transition-transform", !groupOpen && "-rotate-90")} />
+                      </button>
+                      <div id={`m-nav-group-${g.id}`} hidden={!groupOpen} className="space-y-0.5 pb-1">
+                        {g.items.map(link)}
+                      </div>
+                    </div>
+                  );
+                })}
                 <div className="mt-3 border-t border-line pt-3">
                   {link(NAV_SETTINGS)}
                 </div>

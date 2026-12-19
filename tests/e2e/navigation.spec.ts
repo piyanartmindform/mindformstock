@@ -1,91 +1,100 @@
 // Navigation (grouped Sidebar / BurgerMenu from the shared config). LOCAL Supabase + fake accounts only.
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Locator } from "@playwright/test";
 import { ADMIN, STAFF, login } from "./helpers";
 
 const GROUPS = ["งานขายและโปรเจกต์", "สินค้าและสต็อก", "การส่งมอบงาน", "QR และการรับประกัน", "รายงาน"];
 const desktop = () => test.skip(test.info().project.name !== "desktop", "desktop sidebar");
 const mobile = () => test.skip(test.info().project.name !== "mobile", "mobile menu");
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "เมนูหลัก" });
+const header = (scope: Locator, name: string) => scope.getByRole("button", { name, exact: true });
+
+// only the given group is expanded, all others folded
+async function expectOnlyOpen(scope: Locator, open: string | null) {
+  for (const g of GROUPS) await expect(header(scope, g)).toHaveAttribute("aria-expanded", String(g === open));
+}
 
 test.describe("desktop sidebar", () => {
   test.beforeEach(() => desktop()); // each test gets a fresh browser context, so saved menu state starts empty
 
-  test("shows the five groups; admin-only entries only for admin", async ({ page }) => {
-    await login(page, ADMIN);
+  test("opens only the current page's group, and highlights exactly one entry", async ({ page }) => {
+    await login(page, STAFF);
     await page.goto("/projects");
-    for (const g of GROUPS) await expect(sidebar(page).getByRole("button", { name: g })).toBeVisible();
-    await expect(sidebar(page).getByRole("link", { name: "สร้าง QR Batch" })).toBeVisible();
+    await expectOnlyOpen(sidebar(page), "งานขายและโปรเจกต์");
+    await page.goto("/stock-out/expected"); // stock-out now lives under สินค้าและสต็อก
+    await expectOnlyOpen(sidebar(page), "สินค้าและสต็อก");
+    await expect(sidebar(page).locator('[aria-current="page"]')).toHaveText("ขายออก");
+    await page.goto("/warranty/register");
+    await expect(sidebar(page).locator('[aria-current="page"]')).toHaveText("ลงทะเบียนประกัน");
+    await page.goto("/");
+    await expectOnlyOpen(sidebar(page), null);
+    await expect(sidebar(page).locator('[aria-current="page"]')).toHaveText("หน้าหลัก");
+  });
+
+  test("groups fold and unfold; moving to another group's page opens just that group", async ({ page }) => {
+    await login(page, STAFF);
+    await page.goto("/reports");
+    await header(sidebar(page), "รายงาน").click();
+    await expect(sidebar(page).getByRole("link", { name: "รายงาน" })).toBeHidden();
+    await header(sidebar(page), "การส่งมอบงาน").click();
+    await expect(sidebar(page).getByRole("link", { name: "รอบส่ง / ใบส่งงาน" })).toBeVisible();
+    await page.goto("/products");
+    await expectOnlyOpen(sidebar(page), "สินค้าและสต็อก");
+  });
+
+  test("admin-only entries exist only for admin", async ({ page }) => {
+    await login(page, ADMIN);
+    await page.goto("/warranty");
+    await expect(sidebar(page).getByRole("link", { name: "สร้างชุด QR" })).toBeVisible();
+    await page.goto("/reports");
     await expect(sidebar(page).getByRole("link", { name: "สรุปต้นทุนสินค้า" })).toBeVisible();
   });
 
-  test("staff does not see admin-only entries", async ({ page }) => {
+  test("staff has no admin-only entries at all", async ({ page }) => {
     await login(page, STAFF);
-    await page.goto("/");
-    await expect(sidebar(page).getByRole("link", { name: "รับสินค้าเข้า" })).toBeVisible();
-    await expect(sidebar(page).getByRole("link", { name: "สร้าง QR Batch" })).toHaveCount(0);
-    await expect(sidebar(page).getByRole("link", { name: "สรุปต้นทุนสินค้า" })).toHaveCount(0);
+    await page.goto("/warranty");
+    await expect(sidebar(page).locator('a[href="/warranty/generate"], a[href="/reports/cost"]')).toHaveCount(0);
   });
 
-  test("highlights exactly one entry for the current page", async ({ page }) => {
-    await login(page, STAFF);
-    await page.goto("/warranty/register");
-    const current = sidebar(page).locator('[aria-current="page"]');
-    await expect(current).toHaveCount(1);
-    await expect(current).toHaveText("ลงทะเบียนประกัน");
-    await page.goto("/stock-out/expected");
-    await expect(sidebar(page).locator('[aria-current="page"]')).toHaveText("ขายออก");
-  });
-
-  test("groups fold, and the current page's group opens again by itself", async ({ page }) => {
-    await login(page, STAFF);
-    await page.goto("/");
-    const header = sidebar(page).getByRole("button", { name: "รายงาน" });
-    await header.click();
-    await expect(header).toHaveAttribute("aria-expanded", "false");
-    await expect(sidebar(page).getByRole("link", { name: "รายงาน" })).toBeHidden();
-    await page.reload(); // folded state is remembered
-    await expect(sidebar(page).getByRole("button", { name: "รายงาน" })).toHaveAttribute("aria-expanded", "false");
-    await page.goto("/reports");
-    await expect(sidebar(page).getByRole("button", { name: "รายงาน" })).toHaveAttribute("aria-expanded", "true");
-    await expect(sidebar(page).getByRole("link", { name: "รายงาน" })).toHaveAttribute("aria-current", "page");
-  });
-
-  test("the sidebar shrinks to an icon rail and back, and remembers it", async ({ page }) => {
+  test("the narrow bar keeps a label under every icon and is remembered", async ({ page }) => {
     await login(page, STAFF);
     await page.goto("/");
     await expect.poll(async () => (await sidebar(page).boundingBox())?.width).toBe(240);
-    await sidebar(page).getByRole("button", { name: /ย่อ/ }).click();
-    await expect.poll(async () => (await sidebar(page).boundingBox())?.width).toBe(72);
-    await expect(sidebar(page).getByRole("link", { name: "สินค้า", exact: true })).toBeVisible(); // icon stays, label is screen-reader only
+    await sidebar(page).getByRole("button", { name: "ย่อแถบเมนู" }).click();
+    await expect.poll(async () => (await sidebar(page).boundingBox())?.width).toBe(88);
+    const products = sidebar(page).getByRole("link", { name: "สินค้า", exact: true });
+    await expect(products.getByText("สินค้า")).toBeVisible(); // readable without hover
+    expect((await products.boundingBox())!.height).toBeGreaterThanOrEqual(48);
     await page.reload();
-    await expect.poll(async () => (await sidebar(page).boundingBox())?.width).toBe(72);
+    await expect.poll(async () => (await sidebar(page).boundingBox())?.width).toBe(88);
     await sidebar(page).getByRole("button", { name: "ขยายแถบเมนู" }).click();
     await expect.poll(async () => (await sidebar(page).boundingBox())?.width).toBe(240);
   });
 
-  test("tablet width starts as an icon rail and the page does not overflow", async ({ page }) => {
+  test("tablet: full sidebar with labels by default, page does not overflow", async ({ page }) => {
     await page.setViewportSize({ width: 820, height: 1180 });
     await login(page, ADMIN);
     await page.goto("/projects");
-    await expect.poll(async () => (await sidebar(page).boundingBox())?.width).toBe(72);
+    await expect.poll(async () => (await sidebar(page).boundingBox())?.width).toBe(240);
+    await expect(sidebar(page).getByRole("link", { name: "โปรเจกต์" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
-    await page.screenshot({ path: test.info().outputPath("tablet-projects.png"), fullPage: true });
   });
 });
 
 test.describe("mobile menu", () => {
   test.beforeEach(() => mobile());
 
-  test("opens a grouped drawer above the bottom bar, highlights the page, closes on Escape", async ({ page }) => {
+  test("drawer opens only the current group, groups fold, it covers the bottom bar, Escape closes", async ({ page }) => {
     await login(page, ADMIN);
     await page.goto("/deliveries");
     await page.getByRole("button", { name: "เปิดเมนู" }).click();
     const menu = page.getByRole("dialog", { name: "เมนู" });
     await expect(menu).toBeVisible();
-    for (const g of GROUPS) await expect(menu.locator("p").getByText(g, { exact: true })).toBeVisible();
+    await expectOnlyOpen(menu, "การส่งมอบงาน");
     await expect(menu.locator('[aria-current="page"]')).toHaveText("รอบส่ง / ใบส่งงาน");
-    await expect(menu.getByRole("link", { name: "สร้าง QR Batch" })).toBeVisible();
-    // the drawer covers the bottom bar instead of sitting under it
+    await header(menu, "QR และการรับประกัน").click();
+    await expect(menu.getByRole("link", { name: "สร้างชุด QR" })).toBeVisible();
+    const h = await header(menu, "QR และการรับประกัน").boundingBox();
+    expect(h!.height).toBeGreaterThanOrEqual(48);
     const covering = await page.evaluate(() => {
       const nav = Array.from(document.querySelectorAll("nav")).find((n) => n.textContent?.includes("รับเข้า") && getComputedStyle(n).position === "fixed")!;
       const r = nav.getBoundingClientRect();
@@ -97,13 +106,13 @@ test.describe("mobile menu", () => {
     await expect(menu).toBeHidden();
   });
 
-  test("choosing an entry navigates and closes the drawer; staff sees no admin entries", async ({ page }) => {
+  test("choosing an entry navigates and closes the drawer; staff has no admin entries", async ({ page }) => {
     await login(page, STAFF);
     await page.goto("/");
     await page.getByRole("button", { name: "เปิดเมนู" }).click();
     const menu = page.getByRole("dialog", { name: "เมนู" });
-    await expect(menu.getByRole("link", { name: "สร้าง QR Batch" })).toHaveCount(0);
-    await expect(menu.getByRole("link", { name: "สรุปต้นทุนสินค้า" })).toHaveCount(0);
+    await expect(menu.locator('a[href="/warranty/generate"], a[href="/reports/cost"]')).toHaveCount(0);
+    await header(menu, "งานขายและโปรเจกต์").click();
     await menu.getByRole("link", { name: "โปรเจกต์" }).click();
     await expect(page).toHaveURL(/\/projects$/);
     await expect(menu).toBeHidden();
@@ -119,4 +128,12 @@ test.describe("mobile menu", () => {
     const [s, n] = [await save.boundingBox(), await bottom.boundingBox()];
     expect(s!.y + s!.height).toBeLessThanOrEqual(n!.y);
   });
+});
+
+test("dashboard quick-sale card is readable (brand background, not blank)", async ({ page }) => {
+  await login(page, STAFF);
+  await page.goto("/");
+  const card = page.getByRole("link", { name: /\+ ขายออก/ }).locator("div").first();
+  await expect(card).toBeVisible();
+  await expect(card).toHaveCSS("background-color", "rgb(43, 158, 212)");
 });

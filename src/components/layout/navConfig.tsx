@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 // Shared navigation config for the desktop Sidebar and the mobile BurgerMenu.
 // Routes and admin-only flags are unchanged from the previous per-component lists;
 // adminOnly only hides the entry point, the pages keep their own role checks.
@@ -49,7 +51,7 @@ export function NavIcon({ name, className = "h-5 w-5" }: { name: IconName; class
 export type NavItem = { href: string; label: string; icon: IconName; adminOnly?: boolean };
 export type NavGroup = { id: string; label: string; items: NavItem[] };
 
-export const NAV_HOME: NavItem = { href: "/", label: "Dashboard", icon: "home" };
+export const NAV_HOME: NavItem = { href: "/", label: "หน้าหลัก", icon: "home" };
 export const NAV_SETTINGS: NavItem = { href: "/settings", label: "ตั้งค่า", icon: "settings" };
 
 export const NAV_GROUPS: NavGroup[] = [
@@ -59,7 +61,6 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/projects", label: "โปรเจกต์", icon: "folder" },
       { href: "/customers", label: "ลูกค้า", icon: "users" },
-      { href: "/stock-out", label: "ขายออก", icon: "cart" },
     ],
   },
   {
@@ -68,6 +69,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/products", label: "สินค้า", icon: "box" },
       { href: "/stock-in", label: "รับสินค้าเข้า", icon: "inbox" },
+      { href: "/stock-out", label: "ขายออก", icon: "cart" },
       { href: "/conversions", label: "ใบแปลงสภาพ", icon: "convert" },
     ],
   },
@@ -82,7 +84,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/warranty", label: "QR / ประกัน", icon: "qr" },
       { href: "/warranty/register", label: "ลงทะเบียนประกัน", icon: "pencil" },
-      { href: "/warranty/generate", label: "สร้าง QR Batch", icon: "tag", adminOnly: true },
+      { href: "/warranty/generate", label: "สร้างชุด QR", icon: "tag", adminOnly: true },
     ],
   },
   {
@@ -115,4 +117,19 @@ export function activeHref(pathname: string, items: NavItem[]): string | null {
 
 export function allItems(groups: NavGroup[]): NavItem[] {
   return [NAV_HOME, ...groups.flatMap((g) => g.items), NAV_SETTINGS];
+}
+
+// Open groups: by default only the group of the current page; the user can open/fold any group.
+// Moving to a page in another group resets to that group, so the menu stays short.
+export function useOpenGroups(currentGroup: string | undefined) {
+  const [open, setOpen] = useState<string[]>(currentGroup ? [currentGroup] : []);
+  useEffect(() => setOpen(currentGroup ? [currentGroup] : []), [currentGroup]);
+  return {
+    isOpen: (id: string) => open.includes(id),
+    toggle: (id: string) => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id])),
+  };
+}
+
+export function groupOf(groups: NavGroup[], href: string | null): string | undefined {
+  return groups.find((g) => g.items.some((i) => i.href === href))?.id;
 }
