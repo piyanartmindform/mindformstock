@@ -22,4 +22,5 @@ export default async function globalSetup() {
   }
   process.env.E2E_API_URL = api;
   process.env.E2E_SERVICE_KEY = env.SERVICE_ROLE_KEY;
+  process.env.E2E_ANON_KEY = env.ANON_KEY; // public key of the LOCAL stack, for direct API permission checks
 }
