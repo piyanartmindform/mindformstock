@@ -5,6 +5,7 @@
 //
 // The only contact with MINDFORM is a read-only, structure-only dump (no rows) the first time, saved to
 // supabase/local/schema.sql (git-ignored). Everything else runs against the local stack only.
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { FAKE_PASSWORD, FAKE_USERS, MINDFORM_REF, localStatus, run } from "./lib.mjs";
 
@@ -18,13 +19,19 @@ if (!existsSync(SCHEMA)) {
   run("npx", ["supabase", "db", "dump", `--remote=${MINDFORM_REF}`, "--schema", "public", "-f", SCHEMA]);
 }
 
+// `supabase db query` runs one statement at a time, so whole files go through psql inside the LOCAL db container
+// (the container only exists for the local stack started by `supabase start`).
+const DB_CONTAINER = run("docker", ["ps", "--filter", "name=^supabase_db_", "--format", "{{.Names}}"], { capture: true }).trim();
+if (!DB_CONTAINER || DB_CONTAINER.includes("\n")) throw new Error(`expected one local supabase_db_ container, got "${DB_CONTAINER}"`);
 const local = (file) => {
-  console.log(`local db <- ${file}`);
-  run("npx", ["supabase", "db", "query", "-f", file]); // local by default; never --remote here
+  console.log(`local db (${DB_CONTAINER}) <- ${file}`);
+  const r = spawnSync("docker", ["exec", "-i", DB_CONTAINER, "psql", "-q", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"],
+    { input: readFileSync(file), stdio: ["pipe", "ignore", "inherit"] });
+  if (r.status !== 0) throw new Error(`loading ${file} failed (exit ${r.status})`);
 };
 
 // fresh local public schema each time
-run("npx", ["supabase", "db", "query", "drop schema if exists public cascade; create schema public; grant usage on schema public to anon, authenticated, service_role;"]);
+local("supabase/local/reset-public.sql");
 local(SCHEMA);
 local("supabase/migrations/20261219000000_projects_phase1.sql");
 

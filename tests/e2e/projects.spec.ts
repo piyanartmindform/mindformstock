@@ -19,7 +19,7 @@ async function login(page: Page, email: string) {
   await page.goto("/login");
   await page.getByLabel("อีเมล").fill(email);
   await page.getByLabel("รหัสผ่าน").fill(PASSWORD);
-  await page.getByRole("button", { name: "เข้าสู่ระบบ" }).click();
+  await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
   await page.waitForURL((u) => !u.pathname.startsWith("/login"));
 }
 
@@ -63,7 +63,8 @@ test("ProjectField keeps the saved link when the project list fails to load (rev
   await login(page, ADMIN);
   await page.route("**/rest/v1/projects_mf*", (route) => route.abort());
   await page.goto(`/stock-out/expected/${ID.expectedP1Free}/edit`);
-  await expect(page.getByText("โหลดรายการโปรเจกต์ไม่สำเร็จ")).toBeVisible();
+  // supabase-js retries a failed GET 3 times (1s + 2s + 4s) before reporting the error
+  await expect(page.getByText("โหลดรายการโปรเจกต์ไม่สำเร็จ")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("การเชื่อมโปรเจกต์เดิมยังคงอยู่")).toBeVisible();
   await expect(page.locator("select#project_id")).toHaveValue(ID.projectP1);
   await expect(page.getByRole("button", { name: "ลองใหม่" })).toBeVisible();

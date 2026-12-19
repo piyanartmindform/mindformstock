@@ -57,3 +57,6 @@ update stock_out_expected_mf set sold_quantity = 2 where id = 'e2e50000-0000-400
 insert into deliveries_mf (id, doc_no, customer_name, project_name, project_id) values
   ('e2e70000-0000-4000-8000-000000000001', 'DN-TEST-0001', 'ลูกค้าทดสอบ A', 'งานทดสอบ ชั้น 1', 'e2e40000-0000-4000-8000-000000000001')
 on conflict (id) do nothing;
+
+-- PostgREST caches the schema; the public schema was just rebuilt.
+notify pgrst, 'reload schema';
