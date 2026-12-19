@@ -90,6 +90,10 @@ revoke all on function projects_mf_before_write() from public, anon, authenticat
 -- RLS: allowlist (restrictive, like every other *_mf table) + read for authorized users,
 -- create/update for admins only. No DELETE policy: projects are cancelled/closed, never deleted.
 alter table projects_mf enable row level security;
+drop policy if exists mf_m1_restrict        on projects_mf;
+drop policy if exists projects_read         on projects_mf;
+drop policy if exists projects_admin_insert on projects_mf;
+drop policy if exists projects_admin_update on projects_mf;
 create policy mf_m1_restrict on projects_mf as restrictive for all to authenticated
   using (mf_is_authorized()) with check (mf_is_authorized());
 create policy projects_read on projects_mf for select to authenticated using (true);
