@@ -132,7 +132,7 @@ export function NewDeliveryForm({
         .single();
       if (itemError || !item) {
         await supabase.from("deliveries_mf").delete().eq("id", delivery.id);
-        setError(itemError?.message ?? "บันทึกรายการไม่สำเร็จ");
+        setError(itemError ? friendlyDbError(itemError) : "บันทึกรายการไม่สำเร็จ");
         setLoading(false);
         return;
       }

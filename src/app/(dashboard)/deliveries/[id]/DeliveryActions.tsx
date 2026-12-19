@@ -4,6 +4,7 @@ import { confirmDialog } from "@/components/ui/confirmDialog";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { friendlyDbError } from "@/lib/projects";
 import { Button } from "@/components/ui/Button";
 import {
   STATUS_DATE_COLUMN,
@@ -20,6 +21,8 @@ interface Details {
   receiver_phone: string;
   po_number: string;
   project_name: string;
+  /** round is linked to a Project Master record: the project name comes from it */
+  project_linked?: boolean;
   note: string;
 }
 
@@ -41,11 +44,11 @@ export function DeliveryActions({
   const next = nextStatus(status);
   const prev = prevStatus(status);
 
-  async function run(fn: () => Promise<{ message: string } | null | void>) {
+  async function run(fn: () => Promise<{ message: string; hint?: string | null; code?: string } | null | void>) {
     setBusy(true);
     setError("");
     const err = await fn();
-    if (err) setError(err.message);
+    if (err) setError(friendlyDbError(err));
     setBusy(false);
     router.refresh();
   }
@@ -88,7 +91,7 @@ export function DeliveryActions({
           receiver_name: details.receiver_name || null,
           receiver_phone: details.receiver_phone || null,
           ...(details.po_number !== initial.po_number ? { po_number: details.po_number.trim() || null } : {}),
-          project_name: details.project_name.trim() || null,
+          ...(initial.project_linked ? {} : { project_name: details.project_name.trim() || null }),
           note: details.note || null,
         })
         .eq("id", id);
@@ -170,9 +173,13 @@ export function DeliveryActions({
             ชื่อโปรเจค
             <input
               value={details.project_name}
+              readOnly={initial.project_linked}
               onChange={(e) => setDetails({ ...details, project_name: e.target.value })}
-              className="mt-1 h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base"
+              className="mt-1 h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base read-only:bg-gray-50 read-only:text-gray-600"
             />
+            {initial.project_linked && (
+              <span className="mt-1 block text-xs text-gray-500">รอบส่งนี้เชื่อมกับโปรเจกต์ในระบบ ชื่อโปรเจกต์จึงแก้ที่นี่ไม่ได้</span>
+            )}
           </label>
           <label className="block text-sm text-gray-700">
             เลขที่ PO อ้างอิง

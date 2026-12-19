@@ -17,5 +17,10 @@ Covers code generation, validation, RLS for admin / staff / signed-in-but-not-al
 trigger on expected/stock-out/delivery, expected → actual project carry-over, legacy rows, existing rename RPCs,
 customer delete, the rollback guard and re-running the migration.
 
+Review round 1 (E1–E16, X1–X4, N1–N7): one project per expected → stock-out → delivery chain, locks on used expected
+items and rounds, project-scoped `rename_customer_project`, and atomic `rename_customer` (incl. a simulated failure
+part-way through that must leave no partial update). The grouping helper has a unit test:
+`node --test tests/projectGroupKey.test.mjs`.
+
 Not covered here: concurrent code generation under real parallel sessions, PostgREST/Auth behaviour and UI
 (those need local Supabase via Docker).

@@ -55,3 +55,16 @@ export function dueState(target: string | null, status: ProjectStatus): { label:
   if (days <= 7) return { label: days === 0 ? "ครบกำหนดวันนี้" : `อีก ${days} วันถึงกำหนด`, tone: "warning" };
   return null;
 }
+
+// Grouping key for lists/reports that group by customer + project.
+// Linked rows group by the project UUID, so two projects with the same name never merge;
+// rows without a link keep the legacy customer + project-name grouping, separately from linked ones.
+export function projectGroupKey(row: {
+  customer_name?: string | null;
+  project_name?: string | null;
+  project_id?: string | null;
+}): string {
+  return row.project_id
+    ? `pid:${row.project_id}`
+    : `name:${row.customer_name ?? ""}|${row.project_name ?? ""}`;
+}

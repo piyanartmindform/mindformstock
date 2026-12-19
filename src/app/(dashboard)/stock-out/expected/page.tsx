@@ -7,12 +7,13 @@ import { formatDate } from "@/lib/utils";
 import { getCurrentUserRole } from "@/lib/auth";
 import { DeleteExpectedButton } from "./DeleteExpectedButton";
 import { registerHref } from "@/lib/warrantyRegister";
+import { projectGroupKey } from "@/lib/projects";
 
 async function getExpected() {
   const supabase = createClient();
   const { data } = await supabase
     .from("stock_out_expected_mf")
-    .select("*, products_mf(id, name, model, unit, image_urls), project:projects_mf(id, project_code)")
+    .select("*, products_mf(id, name, model, unit, image_urls), project:projects_mf!stock_out_expected_mf_project_id_fkey(id, project_code)")
     .order("created_at", { ascending: false })
     .limit(100);
   return data ?? [];
@@ -72,7 +73,7 @@ type Group = {
 function groupByCustomer(items: any[]) {
   const groups = new Map<string, Group>();
   for (const item of items) {
-    const key = item.project_id ? `pid:${item.project_id}` : `name:${item.customer_name}|${item.project_name ?? ""}`;
+    const key = projectGroupKey(item);
     if (!groups.has(key)) {
       groups.set(key, {
         key,
@@ -246,10 +247,7 @@ export default async function ExpectedStockOutPage() {
                         <RoundChips item={item} planned={planned} />
                         <div className="flex flex-wrap items-center justify-end gap-2 mt-3 pt-3 border-t border-gray-200">
                           <Link
-                            href={`/stock-out/expected/print?${new URLSearchParams({
-                              customer: group.customer,
-                              ...(group.project ? { project: group.project } : {}),
-                            }).toString()}`}
+                            href={`/stock-out/expected/print?${groupParams(group)}`}
                             className="inline-flex items-center justify-center h-8 px-2.5 rounded-lg border text-xs font-medium border-gray-300 bg-white text-gray-700 active:bg-gray-100"
                           >
                             🖨️ {group.items.length > 1 ? "พิมพ์ใบงานทั้งกลุ่ม" : "พิมพ์ใบงาน"}

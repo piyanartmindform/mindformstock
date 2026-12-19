@@ -112,19 +112,73 @@ await expectError("L2 expected item with project of another customer rejected (c
 const o1 = (await q(db, `insert into stock_out_mf (product_id, quantity, customer_name, project_name, project_id, stock_out_expected_id)
   select product_id, 3, customer_name, project_name, project_id, id from stock_out_expected_mf where id = $1 returning project_id`, [e1.id]))[0];
 record("L3 expected -> actual stock-out carries the same project_id", o1.project_id === p1.id);
-const d1 = (await q(db, `insert into deliveries_mf (customer_name, project_name, project_id) values ('ลูกค้า ก', 'ราชวิถี ชั้น 5', $1) returning project_id`, [p1.id]))[0];
+const d1 = (await q(db, `insert into deliveries_mf (customer_name, project_name, project_id) values ('ลูกค้า ก', 'ราชวิถี ชั้น 5', $1) returning id, project_id`, [p1.id]))[0];
 record("L4 delivery round linked to same project", d1.project_id === p1.id);
 await expectError("L5 delivery with mismatched customer rejected",
   () => q(db, `insert into deliveries_mf (customer_name, project_id) values ('ลูกค้า ข', $1)`, [p1.id]), /เชื่อมกับโปรเจกต์/);
+// a direct stock-out (not from an expected item) linked to the project
+const oDirect = (await q(db, `insert into stock_out_mf (product_id, quantity, customer_name, project_name, project_id)
+  values ($1, 1, 'ลูกค้า ก', 'ราชวิถี ชั้น 5', $2) returning id`, [PRODUCT, p1.id]))[0];
 await expectError("L6 moving a linked stock-out to another customer rejected",
-  () => q(db, `update stock_out_mf set customer_name = 'ลูกค้า ข' where project_id = $1`, [p1.id]), /ยกเลิกการเชื่อมโปรเจกต์/);
-const unlink = await q(db, `with u as (update stock_out_mf set project_id = null, customer_name = 'ลูกค้า ข' where project_id = $1 returning id) select count(*)::int n from u`, [p1.id]);
+  () => q(db, `update stock_out_mf set customer_name = 'ลูกค้า ข' where id = $1`, [oDirect.id]), /ยกเลิกการเชื่อมโปรเจกต์/);
+const unlink = await q(db, `with u as (update stock_out_mf set project_id = null, customer_name = 'ลูกค้า ข' where id = $1 returning id) select count(*)::int n from u`, [oDirect.id]);
 record("L7 unlinking first, then moving customer, works (the suggested fix)", unlink[0].n === 1);
-await q(db, `update stock_out_mf set customer_name = 'ลูกค้า ก', project_id = $1 where customer_name = 'ลูกค้า ข' and stock_out_expected_id = $2`, [p1.id, e1.id]);
+await q(db, `update stock_out_mf set customer_name = 'ลูกค้า ก', project_id = $1 where id = $2`, [p1.id, oDirect.id]);
 const legacyUpd = await q(db, `with u as (update stock_out_mf set notes = 'legacy ok' where project_id is null returning id) select count(*)::int n from u`);
 record("L8 legacy rows without project still editable", legacyUpd[0].n >= 1, `${legacyUpd[0].n}`);
 const legacyIns = await q(db, `insert into stock_out_mf (product_id, quantity, customer_name, project_name) values ($1, 1, 'ลูกค้าใหม่ไม่มีในทะเบียน', 'งานเก่า') returning project_id`, [PRODUCT]);
 record("L9 stock-out without project (customer not in master) still works", legacyIns[0].project_id === null);
+
+// --- review item 1/2: one project per chain (expected -> stock-out -> delivery round) ---
+const legacyExpected = (await q(db, `select id from stock_out_expected_mf where project_id is null order by created_at limit 1`))[0];
+const LEGACY_DELIVERY = "33333333-0000-0000-0000-000000000001";
+await as(db, ADMIN);
+const p4 = (await q(db, `insert into projects_mf (customer_id, name) values ($1, 'อีกงานของลูกค้า ก') returning id`, [CUST_A]))[0];
+await as(db, STAFF);
+await expectError("E1 stock-out from an expected item but with another project rejected",
+  () => q(db, `insert into stock_out_mf (product_id, quantity, customer_name, project_id, stock_out_expected_id) values ($1, 1, 'ลูกค้า ก', $2, $3)`, [PRODUCT, p4.id, e1.id]),
+  /ต้องตรงกับรายการรอส่ง/);
+await expectError("E2 stock-out from a linked expected item without its project rejected",
+  () => q(db, `insert into stock_out_mf (product_id, quantity, customer_name, stock_out_expected_id) values ($1, 1, 'ลูกค้า ก', $2)`, [PRODUCT, e1.id]),
+  /ต้องตรงกับรายการรอส่ง/);
+await expectError("E3 linking a legacy expected item's stock-out to a project rejected",
+  () => q(db, `insert into stock_out_mf (product_id, quantity, customer_name, project_id, stock_out_expected_id) values ($1, 1, 'ลูกค้า ก', $2, $3)`, [PRODUCT, p1.id, legacyExpected.id]),
+  /ต้องตรงกับรายการรอส่ง/);
+const legacyOut = await q(db, `insert into stock_out_mf (product_id, quantity, customer_name, project_name, stock_out_expected_id) values ($1, 1, 'ลูกค้า ก', 'ชั้น 5', $2) returning id`, [PRODUCT, legacyExpected.id]);
+record("E4 legacy flow: stock-out from an unlinked expected item, no project, still works", legacyOut.length === 1);
+await expectError("E5 changing an existing stock-out's project away from its expected item rejected",
+  () => q(db, `update stock_out_mf set project_id = $1 where stock_out_expected_id = $2`, [p4.id, e1.id]), /ต้องตรงกับรายการรอส่ง/);
+
+const okLine = await q(db, `insert into delivery_items_mf (delivery_id, expected_id, product_id, quantity) values ($1, $2, $3, 2) returning id`, [d1.id, e1.id, PRODUCT]);
+record("E6 expected item added to a round of the same project", okLine.length === 1);
+await expectError("E7 linked expected item into an unlinked (legacy) round rejected",
+  () => q(db, `insert into delivery_items_mf (delivery_id, expected_id, product_id, quantity) values ($1, $2, $3, 1)`, [LEGACY_DELIVERY, e1.id, PRODUCT]),
+  /คนละโปรเจกต์กับรอบส่ง .* hint: สร้างรอบส่งจากโปรเจกต์/);
+await expectError("E8 unlinked expected item into a project round rejected",
+  () => q(db, `insert into delivery_items_mf (delivery_id, expected_id, product_id, quantity) values ($1, $2, $3, 1)`, [d1.id, legacyExpected.id, PRODUCT]),
+  /คนละโปรเจกต์กับรอบส่ง/);
+await expectError("E9 moving a line to a round of another project rejected",
+  () => q(db, `update delivery_items_mf set delivery_id = $1 where id = $2`, [LEGACY_DELIVERY, okLine[0].id]), /คนละโปรเจกต์กับรอบส่ง/);
+const customLine = await q(db, `insert into delivery_items_mf (delivery_id, product_id, quantity, custom_name) values ($1, null, 1, 'ค่าติดตั้ง') returning id`, [d1.id]);
+const legacyLine = await q(db, `insert into delivery_items_mf (delivery_id, expected_id, product_id, quantity) values ($1, $2, $3, 1) returning id`, [LEGACY_DELIVERY, legacyExpected.id, PRODUCT]);
+record("E10 custom lines and legacy round + legacy expected item still work", customLine.length === 1 && legacyLine.length === 1);
+
+await as(db, ADMIN);
+await expectError("E11 changing the project of an expected item already sold/in a round rejected",
+  () => q(db, `update stock_out_expected_mf set project_id = $1 where id = $2`, [p4.id, e1.id]), /เปลี่ยนโปรเจกต์ของรายการรอส่งนี้ไม่ได้ .* hint:/);
+await expectError("E12 unlinking a used expected item rejected too",
+  () => q(db, `update stock_out_expected_mf set project_id = null where id = $1`, [e1.id]), /เปลี่ยนโปรเจกต์ของรายการรอส่งนี้ไม่ได้/);
+const fresh1 = (await q(db, `insert into stock_out_expected_mf (product_id, expected_quantity, customer_name, project_id) values ($1, 1, 'ลูกค้า ก', $2) returning id`, [PRODUCT, p1.id]))[0];
+const relinked = await q(db, `update stock_out_expected_mf set project_id = $1 where id = $2 returning project_id`, [p4.id, fresh1.id]);
+record("E13 project of an unused expected item can still be corrected", relinked[0]?.project_id === p4.id);
+const expEdit = await q(db, `with u as (update stock_out_expected_mf set note = 'แก้หมายเหตุ', sold_quantity = sold_quantity where id = $1 returning id) select count(*)::int n from u`, [e1.id]);
+record("E14 other fields of a used expected item remain editable", expEdit[0].n === 1);
+await expectError("E15 changing a round's project while it holds another project's lines rejected",
+  () => q(db, `update deliveries_mf set project_id = $1 where id = $2`, [p4.id, d1.id]), /เปลี่ยนโปรเจกต์ของรอบส่ง/);
+const emptyRound = (await q(db, `insert into deliveries_mf (customer_name, project_id) values ('ลูกค้า ก', $1) returning id`, [p1.id]))[0];
+await q(db, `insert into delivery_items_mf (delivery_id, quantity, custom_name) values ($1, 1, 'ค่าขนส่ง')`, [emptyRound.id]);
+const roundMoved = await q(db, `update deliveries_mf set project_id = $1 where id = $2 returning project_id`, [p4.id, emptyRound.id]);
+record("E16 round with only custom lines can change project", roundMoved[0]?.project_id === p4.id);
 
 // same-name projects never mix
 await as(db, ADMIN);
@@ -140,17 +194,60 @@ const p3 = (await q(db, `insert into projects_mf (customer_id, name) values ($1,
 const moved = await q(db, `update projects_mf set customer_id = $1 where id = $2 returning customer_id`, [CUST_B, p3.id]);
 record("C2 customer of an unlinked project can be corrected", moved[0]?.customer_id === CUST_B);
 
-// --- existing RPCs ---
+// --- existing RPCs (rename_customer_project now project-scoped) ---
+// unlinked rows that happen to use the same customer + project text as p1
+await q(db, `insert into stock_out_expected_mf (product_id, expected_quantity, customer_name, project_name) values ($1, 2, 'ลูกค้า ก', 'ราชวิถี ชั้น 5')`, [PRODUCT]);
+await q(db, `insert into qr_codes_mf (code, customer_name, project_name, stock_out_expected_id) values ('QR-LINKED', 'ลูกค้า ก', 'ราชวิถี ชั้น 5', $1), ('QR-LEGACY', 'ลูกค้า ก', 'ราชวิถี ชั้น 5', null)`, [e1.id]);
 const r1 = await q(db, `select rename_customer_project('ลูกค้า ก', 'ราชวิถี ชั้น 5', 'ลูกค้า ก ใหม่', 'ราชวิถี ชั้น 5') r`);
 const afterRename = await q(db, `select (select name from customers_mf where id = $1) c,
-  (select count(*)::int from stock_out_mf where project_id = $2 and customer_name = 'ลูกค้า ก ใหม่') n`, [CUST_A, p1.id]);
-record("X1 renaming a customer (new name) still works with linked rows", afterRename[0].c === "ลูกค้า ก ใหม่" && afterRename[0].n === 1, JSON.stringify(r1[0].r));
+  (select count(*)::int from stock_out_mf where project_id = $2 and customer_name <> 'ลูกค้า ก ใหม่') n`, [CUST_A, p1.id]);
+record("X1 renaming a customer (new name) still renames every row, linked ones too", afterRename[0].c === "ลูกค้า ก ใหม่" && afterRename[0].n === 0, JSON.stringify(r1[0].r));
 const snapshot = await q(db, `select project_name from stock_out_mf where project_id = $1`, [p1.id]);
-await expectError("X2 moving linked rows to an existing other customer is refused as a whole",
-  () => q(db, `select rename_customer_project('ลูกค้า ก ใหม่', 'ราชวิถี ชั้น 5', 'ลูกค้า ข', 'ราชวิถี ชั้น 5')`), /เชื่อมกับโปรเจกต์/);
-const unchanged = await q(db, `select count(*)::int n from stock_out_expected_mf where customer_name = 'ลูกค้า ก ใหม่'`);
-record("X3 after refusal nothing was moved (transaction rolled back)", unchanged[0].n >= 1, `${unchanged[0].n} rows still on original customer`);
+const r2 = (await q(db, `select rename_customer_project('ลูกค้า ก ใหม่', 'ราชวิถี ชั้น 5', 'ลูกค้า ก ใหม่', 'งานเดิม เปลี่ยนชื่อ') r`))[0].r;
+const scoped = await q(db, `select
+  (select count(*)::int from stock_out_expected_mf where project_id is not null and project_name = 'งานเดิม เปลี่ยนชื่อ') linked_renamed,
+  (select count(*)::int from stock_out_expected_mf where project_id is null and project_name = 'งานเดิม เปลี่ยนชื่อ') legacy_renamed,
+  (select project_name from qr_codes_mf where code = 'QR-LINKED') qr_linked,
+  (select project_name from qr_codes_mf where code = 'QR-LEGACY') qr_legacy`);
+record("X2 project-text rename touches only unlinked rows (incl. QR); linked project rows untouched",
+  scoped[0].linked_renamed === 0 && scoped[0].legacy_renamed === 1 && scoped[0].qr_linked === "ราชวิถี ชั้น 5" && scoped[0].qr_legacy === "งานเดิม เปลี่ยนชื่อ",
+  JSON.stringify({ r2, ...scoped[0] }));
+const r3 = (await q(db, `select rename_customer_project('ลูกค้า ก ใหม่', 'งานเดิม เปลี่ยนชื่อ', 'ลูกค้า ข', 'งานเดิม เปลี่ยนชื่อ') r`))[0].r;
+const linkedStay = await q(db, `select count(*)::int n from stock_out_expected_mf where project_id = $1 and customer_name = 'ลูกค้า ก ใหม่'`, [p1.id]);
+record("X3 moving by text to another existing customer never moves project-linked rows", linkedStay[0].n >= 1 && r3.customer_renamed === false, JSON.stringify(r3));
 record("X4 editing project name did not rewrite stored project_name snapshots", snapshot.every((r) => r.project_name === "ราชวิถี ชั้น 5"), JSON.stringify(snapshot));
+
+// --- review item 4: atomic customer rename ---
+const before4 = await q(db, `select (select count(*)::int from stock_out_mf where customer_name = 'ลูกค้า ก ใหม่') o,
+  (select count(*)::int from deliveries_mf where customer_name = 'ลูกค้า ก ใหม่') d`);
+const rn = (await q(db, `select rename_customer($1, '  ลูกค้า ก (2) ') r`, [CUST_A]))[0].r;
+const after4 = await q(db, `select (select name from customers_mf where id = $1) c,
+  (select count(*)::int from stock_out_mf where customer_name = 'ลูกค้า ก (2)') o,
+  (select count(*)::int from deliveries_mf where customer_name = 'ลูกค้า ก (2)') d,
+  (select count(*)::int from stock_out_mf where customer_name = 'ลูกค้า ก ใหม่') left_behind`, [CUST_A]);
+record("N1 rename_customer renames the customer and every copy in one call (trimmed)",
+  after4[0].c === "ลูกค้า ก (2)" && after4[0].o === before4[0].o && after4[0].d === before4[0].d && after4[0].left_behind === 0, JSON.stringify({ rn, ...after4[0] }));
+await expectError("N2 rename to a name already used by another customer rejected",
+  () => q(db, `select rename_customer($1, 'ลูกค้า ข')`, [CUST_A]), /duplicate key|unique/);
+const after5 = await q(db, `select (select name from customers_mf where id = $1) c, (select count(*)::int from stock_out_mf where customer_name = 'ลูกค้า ก (2)') o`, [CUST_A]);
+record("N3 after a rejected rename nothing changed (customer + copies)", after5[0].c === "ลูกค้า ก (2)" && after5[0].o === after4[0].o, JSON.stringify(after5[0]));
+// simulate a failure in the LAST step (deliveries) of the copy update
+await as(db, "postgres");
+await db.exec(`create function test_fail() returns trigger language plpgsql as $$ begin raise exception 'simulated failure'; end $$;
+  create trigger test_fail before update on deliveries_mf for each row execute function test_fail();`);
+await as(db, ADMIN);
+await expectError("N4 failure part-way through a rename raises", () => q(db, `select rename_customer($1, 'ชื่อที่ไม่ควรติด')`, [CUST_A]), /simulated failure/);
+const after6 = await q(db, `select (select name from customers_mf where id = $1) c,
+  (select count(*)::int from stock_out_mf where customer_name = 'ชื่อที่ไม่ควรติด') o,
+  (select count(*)::int from stock_out_expected_mf where customer_name = 'ชื่อที่ไม่ควรติด') e`, [CUST_A]);
+record("N5 ...and leaves no partial update (customer and earlier tables rolled back)", after6[0].c === "ลูกค้า ก (2)" && after6[0].o === 0 && after6[0].e === 0, JSON.stringify(after6[0]));
+await as(db, "postgres");
+await db.exec(`drop trigger test_fail on deliveries_mf; drop function test_fail();`);
+await as(db, OUTSIDER);
+await expectError("N6 not-allowlisted user cannot rename a customer", () => q(db, `select rename_customer($1, 'x')`, [CUST_A]), /ไม่พบลูกค้า/);
+await as(db, "anon");
+await expectError("N7 anon cannot call rename_customer", () => q(db, `select rename_customer($1, 'x')`, [CUST_A]), /permission denied/);
+await as(db, ADMIN);
 
 // --- customer delete with project ---
 await expectError("C3 deleting a customer that has projects is blocked (FK restrict)",

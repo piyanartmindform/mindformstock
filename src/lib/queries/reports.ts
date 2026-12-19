@@ -9,7 +9,7 @@ export async function getReportData(from?: string, to?: string) {
     .order("received_date", { ascending: false });
   let stockOutQuery = supabase
     .from("stock_out_mf")
-    .select("*, products_mf(name, model, unit, image_urls)")
+    .select("*, products_mf(name, model, unit, image_urls), project:projects_mf!stock_out_mf_project_id_fkey(project_code)")
     .order("sold_date", { ascending: false });
   let warrantyQuery = supabase
     .from("qr_codes_mf")

@@ -176,4 +176,191 @@ create trigger deliveries_mf_project_check
   before insert or update of project_id, customer_name on deliveries_mf
   for each row execute function mf_check_project_customer();
 
+-- ---------------------------------------------------------------------------
+-- 4) One project per chain: expected item -> actual stock-out -> delivery round.
+--    NULL = "not linked" and must also match (legacy rows stay valid: all NULL).
+-- ---------------------------------------------------------------------------
+
+-- 4a) An actual stock-out made from an expected item has the expected item's project.
+create or replace function mf_check_stock_out_expected_project() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_expected_project uuid;
+begin
+  if new.stock_out_expected_id is null then
+    return new;
+  end if;
+  select project_id into v_expected_project from stock_out_expected_mf where id = new.stock_out_expected_id;
+  if new.project_id is distinct from v_expected_project then
+    raise exception 'โปรเจกต์ของรายการขายออกต้องตรงกับรายการรอส่งที่ใช้ตัดสต็อก'
+      using errcode = 'P0001',
+            hint = 'แก้โปรเจกต์ที่รายการรอส่งแทน (ระบบจะใช้โปรเจกต์เดียวกันให้อัตโนมัติ)';
+  end if;
+  return new;
+end $$;
+revoke all on function mf_check_stock_out_expected_project() from public, anon, authenticated;
+
+drop trigger if exists stock_out_mf_expected_project_check on stock_out_mf;
+create trigger stock_out_mf_expected_project_check
+  before insert or update of project_id, stock_out_expected_id on stock_out_mf
+  for each row execute function mf_check_stock_out_expected_project();
+
+-- 4b) A delivery line taken from an expected item belongs to a round of the same project.
+create or replace function mf_check_delivery_item_project() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_expected_project uuid;
+  v_delivery_project uuid;
+begin
+  if new.expected_id is null then
+    return new;  -- custom (non-stock) lines are not tied to an expected item
+  end if;
+  select project_id into v_expected_project from stock_out_expected_mf where id = new.expected_id;
+  select project_id into v_delivery_project from deliveries_mf where id = new.delivery_id;
+  if v_expected_project is distinct from v_delivery_project then
+    raise exception 'รายการรอส่งนี้อยู่คนละโปรเจกต์กับรอบส่ง จึงเพิ่มในรอบส่งนี้ไม่ได้'
+      using errcode = 'P0001',
+            hint = 'สร้างรอบส่งจากโปรเจกต์ของรายการนั้น หรือแก้โปรเจกต์ของรายการรอส่งให้ถูกต้องก่อน';
+  end if;
+  return new;
+end $$;
+revoke all on function mf_check_delivery_item_project() from public, anon, authenticated;
+
+drop trigger if exists delivery_items_mf_project_check on delivery_items_mf;
+create trigger delivery_items_mf_project_check
+  before insert or update of expected_id, delivery_id on delivery_items_mf
+  for each row execute function mf_check_delivery_item_project();
+
+-- 4c) Once an expected item is used (stock-out or delivery line), its project can't change,
+--     otherwise the chain would split across projects.
+create or replace function mf_lock_expected_project() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.project_id is not distinct from old.project_id then
+    return new;
+  end if;
+  if exists (select 1 from stock_out_mf where stock_out_expected_id = old.id)
+     or exists (select 1 from delivery_items_mf where expected_id = old.id) then
+    raise exception 'เปลี่ยนโปรเจกต์ของรายการรอส่งนี้ไม่ได้ เพราะมีการขายออกหรืออยู่ในรอบส่งแล้ว'
+      using errcode = 'P0001',
+            hint = 'ถ้าเลือกโปรเจกต์ผิด ให้สร้างรายการรอส่งใหม่ในโปรเจกต์ที่ถูกต้อง';
+  end if;
+  return new;
+end $$;
+revoke all on function mf_lock_expected_project() from public, anon, authenticated;
+
+drop trigger if exists stock_out_expected_mf_project_lock on stock_out_expected_mf;
+create trigger stock_out_expected_mf_project_lock
+  before update of project_id on stock_out_expected_mf
+  for each row execute function mf_lock_expected_project();
+
+-- 4d) A round's project can't change while it holds lines from expected items of another project.
+create or replace function mf_lock_delivery_project() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.project_id is not distinct from old.project_id then
+    return new;
+  end if;
+  if exists (
+    select 1 from delivery_items_mf i join stock_out_expected_mf e on e.id = i.expected_id
+     where i.delivery_id = old.id and e.project_id is distinct from new.project_id
+  ) then
+    raise exception 'เปลี่ยนโปรเจกต์ของรอบส่ง % ไม่ได้ เพราะมีรายการจากโปรเจกต์อื่นอยู่ในรอบ', old.doc_no
+      using errcode = 'P0001',
+            hint = 'ย้ายรายการเหล่านั้นออกจากรอบส่งก่อน';
+  end if;
+  return new;
+end $$;
+revoke all on function mf_lock_delivery_project() from public, anon, authenticated;
+
+drop trigger if exists deliveries_mf_project_lock on deliveries_mf;
+create trigger deliveries_mf_project_lock
+  before update of project_id on deliveries_mf
+  for each row execute function mf_lock_delivery_project();
+
+-- ---------------------------------------------------------------------------
+-- 5) Renames: atomic and project-scoped
+-- ---------------------------------------------------------------------------
+
+-- 5a) Customer rename in ONE transaction (customer row + every text copy). Replaces the app's
+--     previous two separate calls (update customers_mf, then rename_customer_references), which
+--     could leave the customer renamed but its history under the old name if the 2nd call failed.
+create or replace function rename_customer(p_customer_id uuid, p_new_name text) returns jsonb
+language plpgsql set search_path = public as $$
+declare
+  v_old text;
+  v_new text := btrim(coalesce(p_new_name, ''));
+begin
+  if v_new = '' then
+    raise exception 'ต้องมีชื่อลูกค้า' using errcode = 'P0001';
+  end if;
+  select name into v_old from customers_mf where id = p_customer_id for update;
+  if v_old is null then
+    raise exception 'ไม่พบลูกค้า หรือไม่มีสิทธิ์แก้ไข' using errcode = 'P0001';
+  end if;
+  if v_old = v_new then
+    return jsonb_build_object('renamed', false);
+  end if;
+  update customers_mf set name = v_new where id = p_customer_id;   -- unique(name) -> 23505 if taken
+  return jsonb_build_object('renamed', true) || rename_customer_references(v_old, v_new);
+end $$;
+revoke all on function rename_customer(uuid, text) from public, anon;
+grant execute on function rename_customer(uuid, text) to authenticated;
+
+-- 5b) rename_customer_project (stock-out edit "เปลี่ยนที่อื่นด้วย") renames by customer + project TEXT.
+--     Same body as before, plus: rows linked to a project (and QR codes of linked sales/expected
+--     items) are left alone, so a legacy text rename can't relabel or move a different project that
+--     happens to have the same name. A real customer rename (customer_renamed) still updates all rows.
+create or replace function rename_customer_project(p_old_customer text, p_old_project text, p_new_customer text, p_new_project text)
+returns jsonb language plpgsql set search_path = public as $$
+declare
+  v_old_project text := coalesce(p_old_project, '');
+  v_new_project text := nullif(btrim(coalesce(p_new_project, '')), '');
+  v_current     text := p_old_customer;
+  v_customer_renamed boolean := false;
+  n_expected int := 0;
+  n_stock_out int := 0;
+  n_qr int := 0;
+  n_deliveries int := 0;
+  n int;
+begin
+  if btrim(coalesce(p_new_customer, '')) = '' then
+    raise exception 'ต้องมีชื่อลูกค้า';
+  end if;
+
+  if p_old_customer <> p_new_customer
+     and exists (select 1 from customers_mf where name = p_old_customer)
+     and not exists (select 1 from customers_mf where name = p_new_customer) then
+    update customers_mf set name = p_new_customer where name = p_old_customer;
+    perform rename_customer_references(p_old_customer, p_new_customer);
+    v_customer_renamed := true;
+    v_current := p_new_customer;
+  end if;
+
+  if v_current <> p_new_customer or v_old_project <> coalesce(v_new_project, '') then
+    update stock_out_expected_mf set customer_name = p_new_customer, project_name = v_new_project
+     where customer_name = v_current and coalesce(project_name, '') = v_old_project and project_id is null;
+    get diagnostics n = row_count; n_expected := n_expected + n;
+
+    update stock_out_mf set customer_name = p_new_customer, project_name = v_new_project
+     where customer_name = v_current and coalesce(project_name, '') = v_old_project and project_id is null;
+    get diagnostics n = row_count; n_stock_out := n_stock_out + n;
+
+    update qr_codes_mf q set customer_name = p_new_customer, project_name = v_new_project
+     where q.customer_name = v_current and coalesce(q.project_name, '') = v_old_project
+       and not exists (select 1 from stock_out_mf s where s.id = q.stock_out_id and s.project_id is not null)
+       and not exists (select 1 from stock_out_expected_mf e where e.id = q.stock_out_expected_id and e.project_id is not null);
+    get diagnostics n = row_count; n_qr := n_qr + n;
+
+    update deliveries_mf set customer_name = p_new_customer, project_name = v_new_project
+     where customer_name = v_current and coalesce(project_name, '') = v_old_project and project_id is null;
+    get diagnostics n = row_count; n_deliveries := n_deliveries + n;
+  end if;
+
+  return jsonb_build_object(
+    'customer_renamed', v_customer_renamed,
+    'expected', n_expected, 'stock_out', n_stock_out, 'qr_codes', n_qr, 'deliveries', n_deliveries
+  );
+end $$;
+
 commit;

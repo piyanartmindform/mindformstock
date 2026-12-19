@@ -8,7 +8,7 @@ import { DocumentHeader } from "@/components/ui/DocumentHeader";
 import { SignatureBlock } from "@/components/ui/SignatureBlock";
 import { docText } from "@/lib/docI18n";
 
-async function getGroupItems(customer: string, project: string | null) {
+async function getGroupItems(customer: string, project: string | null, projectId: string | null) {
   const supabase = createClient();
   let query = supabase
     .from("stock_out_expected_mf")
@@ -16,7 +16,10 @@ async function getGroupItems(customer: string, project: string | null) {
     .eq("customer_name", customer)
     .eq("status", "open")
     .order("created_at", { ascending: true });
-  query = project ? query.eq("project_name", project) : query.is("project_name", null);
+  // linked group: by project UUID; legacy group: by name, only rows not linked to a project
+  query = projectId
+    ? query.eq("project_id", projectId)
+    : (project ? query.eq("project_name", project) : query.is("project_name", null)).is("project_id", null);
   const { data } = await query;
   return data ?? [];
 }
@@ -42,17 +45,20 @@ async function getPrinterName() {
 export default async function PrintExpectedOutPage({
   searchParams,
 }: {
-  searchParams: { customer?: string; project?: string };
+  searchParams: { customer?: string; project?: string; projectId?: string };
 }) {
   const customer = searchParams.customer;
   if (!customer) notFound();
-  const project = searchParams.project || null;
+  const projectId = searchParams.projectId || null;
+  let project = searchParams.project || null;
   const [items, printerName, customerInfo] = await Promise.all([
-    getGroupItems(customer, project),
+    getGroupItems(customer, project, projectId),
     getPrinterName(),
     getCustomer(customer),
   ]);
   if (items.length === 0) notFound();
+  // printed project label stays the stored project name, exactly as before
+  if (projectId) project = (items[0] as any).project_name ?? null;
 
   const t = docText("th");
   const rows = items.map((item: any) => ({ ...item, remaining: item.expected_quantity - item.sold_quantity }));

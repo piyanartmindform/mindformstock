@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { formatDate, isWarrantyActive } from "@/lib/utils";
+import { projectGroupKey } from "@/lib/projects";
 
 interface Item {
   id: string;
@@ -15,6 +16,9 @@ interface Item {
   purchase_date?: string | null;
   warranty_expires_at?: string | null;
   products_mf?: { name: string; model: string | null } | null;
+  // project link of the sale / order this QR was registered against (QR rows store names only)
+  sale_link?: { project_id: string | null } | null;
+  expected_link?: { project_id: string | null } | null;
 }
 
 const QrScanner = dynamic(() => import("@/components/ui/QrScanner").then((mod) => mod.QrScanner), { ssr: false });
@@ -32,6 +36,13 @@ const NO_PRODUCT = "ไม่ระบุสินค้า";
 
 const customerOf = (i: Item) => i.customer_name || NO_CUSTOMER;
 const projectOf = (i: Item) => i.project_name || "";
+// grouping key: same-name projects of one customer stay apart when the QR's sale/order is linked
+const projectKeyOf = (i: Item) =>
+  projectGroupKey({
+    customer_name: i.customer_name,
+    project_name: i.project_name || "",
+    project_id: i.sale_link?.project_id ?? i.expected_link?.project_id ?? null,
+  });
 const productOf = (i: Item) =>
   i.products_mf ? `${i.products_mf.name}${i.products_mf.model ? ` · ${i.products_mf.model}` : ""}` : NO_PRODUCT;
 
@@ -135,7 +146,7 @@ export function WarrantyList({ items }: { items: Item[] }) {
       ) : view === "recent" ? (
         <div className="space-y-2">
           {/* items arrive newest first, so each batch keeps the position of its latest registration */}
-          {Array.from(groupBy(filtered, (i) => `${customerOf(i)}|${projectOf(i)}|${productOf(i)}`)).map(([key, rows]) => (
+          {Array.from(groupBy(filtered, (i) => `${customerOf(i)}|${projectKeyOf(i)}|${productOf(i)}`)).map(([key, rows]) => (
             <Card key={key} className="py-3">
               <p className="text-xs font-medium text-gray-600">
                 {customerOf(rows[0])}
@@ -148,12 +159,14 @@ export function WarrantyList({ items }: { items: Item[] }) {
       ) : view === "customer" ? (
         <div className="space-y-4">
           {Array.from(groupBy(filtered, customerOf)).sort(byThai).map(([customer, rows]) => {
-            const projects = Array.from(groupBy(rows, projectOf)).sort(byThai);
+            const projects = Array.from(groupBy(rows, projectKeyOf)).sort(
+              (a, b) => projectOf(a[1][0]).localeCompare(projectOf(b[1][0]), "th")
+            );
             return (
               <Group key={customer} title={customer} count={rows.length}>
-                {projects.map(([project, projectRows]) => (
-                  <div key={project}>
-                    {project && <p className="text-xs font-medium text-gray-600 mb-1">{project}</p>}
+                {projects.map(([projectKey, projectRows]) => (
+                  <div key={projectKey}>
+                    {projectOf(projectRows[0]) && <p className="text-xs font-medium text-gray-600 mb-1">{projectOf(projectRows[0])}</p>}
                     <div className="divide-y divide-gray-100">
                       {Array.from(groupBy(projectRows, productOf)).map(([product, lineRows]) => (
                         <Line key={product} label={product} items={lineRows} />
@@ -170,11 +183,13 @@ export function WarrantyList({ items }: { items: Item[] }) {
           {Array.from(groupBy(filtered, productOf)).sort(byThai).map(([product, rows]) => (
             <Group key={product} title={product} count={rows.length}>
               <div className="divide-y divide-gray-100">
-                {Array.from(groupBy(rows, (i) => `${customerOf(i)}${projectOf(i) ? ` · ${projectOf(i)}` : ""}`)).map(
-                  ([who, lineRows]) => (
-                    <Line key={who} label={who} items={lineRows} />
-                  )
-                )}
+                {Array.from(groupBy(rows, (i) => `${customerOf(i)}|${projectKeyOf(i)}`)).map(([whoKey, lineRows]) => (
+                  <Line
+                    key={whoKey}
+                    label={`${customerOf(lineRows[0])}${projectOf(lineRows[0]) ? ` · ${projectOf(lineRows[0])}` : ""}`}
+                    items={lineRows}
+                  />
+                ))}
               </div>
             </Group>
           ))}

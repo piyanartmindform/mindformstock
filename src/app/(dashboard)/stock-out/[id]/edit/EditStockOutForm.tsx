@@ -14,8 +14,10 @@ export function EditStockOutForm({ item }: { item: any }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [customerInput, setCustomerInput] = useState<string>(item.customer_name ?? "");
-  // a stock-out made from an expected item keeps that item's project link
-  const projectLocked = Boolean(item.stock_out_expected_id && item.project_id);
+  // A stock-out made from an expected item always has that item's project (enforced in the DB too).
+  const linkLocked = Boolean(item.stock_out_expected_id);
+  // Rows linked to a project take their project name from the project, so there's nothing to rename.
+  const canPropagate = !item.project_id;
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -29,14 +31,39 @@ export function EditStockOutForm({ item }: { item: any }) {
 
     const supabase = createClient();
 
+    const newCustomer = (fd.get("customer_name") as string).trim();
+    const newProject = ((fd.get("project_name") as string) || "").trim();
+    const newProjectId = (fd.get("project_id") as string) || null;
+    const namesChanged =
+      newCustomer !== (item.customer_name ?? "") || newProject !== (item.project_name ?? "");
+    // Picking/removing a project link is not a rename; don't relabel other rows by name.
+    const linkChanged = (newProjectId ?? "") !== (item.project_id ?? "");
+
+    // 1) Rename first: rename_customer_project is a single DB transaction (all rows or none),
+    //    so if it fails nothing has changed yet — not this row, not the others.
+    if (canPropagate && namesChanged && !linkChanged && fd.get("propagate")) {
+      const { error: renameError } = await supabase.rpc("rename_customer_project", {
+        p_old_customer: item.customer_name,
+        p_old_project: item.project_name ?? "",
+        p_new_customer: newCustomer,
+        p_new_project: newProject,
+      });
+      if (renameError) {
+        setError(`ยังไม่ได้บันทึก — เปลี่ยนชื่อไม่สำเร็จ และไม่มีรายการไหนถูกเปลี่ยน: ${friendlyDbError(renameError)}`);
+        setLoading(false);
+        return;
+      }
+    }
+
+    // 2) This row's own fields
     const { error: updateError } = await supabase
       .from("stock_out_mf")
       .update({
         quantity: newQty,
         sold_date: fd.get("sold_date") as string,
-        customer_name: fd.get("customer_name") as string,
-        project_name: (fd.get("project_name") as string) || null,
-        project_id: (fd.get("project_id") as string) || null,
+        customer_name: newCustomer,
+        project_name: newProject || null,
+        project_id: newProjectId,
         price: fd.get("price") ? Number(fd.get("price")) : null,
         notes: (fd.get("notes") as string) || null,
       })
@@ -46,27 +73,6 @@ export function EditStockOutForm({ item }: { item: any }) {
       setError(friendlyDbError(updateError));
       setLoading(false);
       return;
-    }
-
-    // names are copied into several tables; rename the whole customer + project pair together
-    const newCustomer = (fd.get("customer_name") as string).trim();
-    const newProject = ((fd.get("project_name") as string) || "").trim();
-    const namesChanged =
-      newCustomer !== (item.customer_name ?? "") || newProject !== (item.project_name ?? "");
-    // Picking/removing a project link is not a rename; don't relabel other rows by name.
-    const linkChanged = ((fd.get("project_id") as string) || "") !== (item.project_id ?? "");
-    if (namesChanged && !linkChanged && fd.get("propagate")) {
-      const { error: renameError } = await supabase.rpc("rename_customer_project", {
-        p_old_customer: item.customer_name,
-        p_old_project: item.project_name ?? "",
-        p_new_customer: newCustomer,
-        p_new_project: newProject,
-      });
-      if (renameError) {
-        setError(`บันทึกรายการนี้แล้ว แต่เปลี่ยนชื่อที่อื่นไม่สำเร็จ: ${friendlyDbError(renameError)}`);
-        setLoading(false);
-        return;
-      }
     }
 
     // Adjust stock if quantity changed
@@ -118,21 +124,20 @@ export function EditStockOutForm({ item }: { item: any }) {
         customerName={customerInput}
         defaultProjectId={item.project_id ?? ""}
         defaultProjectName={item.project_name ?? ""}
-        readOnly={projectLocked}
+        lockLink={linkLocked}
+        lockReason="รายการนี้ตัดสต็อกจากรายการรอส่ง โปรเจกต์จึงตามรายการรอส่ง"
       />
-      {projectLocked && (
-        <p className="-mt-2 text-xs text-gray-500">
-          โปรเจกต์: {item.project_name} — ตามรายการรอส่งที่ใช้ตัดสต็อก (แก้ที่รายการรอส่ง)
-        </p>
-      )}
+      {canPropagate && (
       <label className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
         <input type="checkbox" name="propagate" defaultChecked className="mt-0.5 h-5 w-5 shrink-0" />
         <span>
           ถ้าแก้ชื่อลูกค้า/โปรเจค ให้เปลี่ยนที่อื่นที่เชื่อมโยงด้วย (รายการที่รอส่งออก รายการขายอื่น การลงทะเบียนประกัน
           และรอบส่ง ของลูกค้า+โปรเจคเดิมนี้) ถ้าเป็นการแก้ชื่อลูกค้าเป็นชื่อใหม่ที่ยังไม่มีในรายชื่อลูกค้า
           ชื่อในหน้า &ldquo;ลูกค้า&rdquo; จะเปลี่ยนตามด้วย เอาติ๊กออกถ้าจะแก้เฉพาะรายการนี้
+          (รายการที่เชื่อมกับโปรเจกต์ในระบบจะไม่ถูกเปลี่ยน)
         </span>
       </label>
+      )}
       <Input
         label="ราคา (บาท)"
         name="price"

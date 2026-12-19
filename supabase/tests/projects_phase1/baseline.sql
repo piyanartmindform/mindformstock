@@ -31,10 +31,16 @@ create table stock_out_mf (
   id uuid primary key default gen_random_uuid(), product_id uuid not null references products_mf(id), quantity int not null,
   sold_date date not null default current_date, customer_name text not null, project_name text, price numeric, notes text,
   created_by uuid, created_at timestamptz default now(), stock_out_expected_id uuid references stock_out_expected_mf(id));
-create table qr_codes_mf (code text primary key, customer_name text, project_name text);
+create table qr_codes_mf (
+  code text primary key, customer_name text, project_name text,
+  stock_out_id uuid references stock_out_mf(id), stock_out_expected_id uuid references stock_out_expected_mf(id) on delete set null);
 create table deliveries_mf (
   id uuid primary key default gen_random_uuid(), doc_no text not null default gen_random_uuid()::text, customer_name text not null,
   project_name text, status text not null default 'confirmed', created_by uuid, created_at timestamptz not null default now());
+create table delivery_items_mf (
+  id uuid primary key default gen_random_uuid(), delivery_id uuid not null references deliveries_mf(id) on delete cascade,
+  expected_id uuid references stock_out_expected_mf(id), product_id uuid references products_mf(id),
+  quantity int not null, custom_name text, created_at timestamptz not null default now());
 
 create function mf_is_authorized() returns boolean language sql stable security definer set search_path = public as
   $$ select exists (select 1 from public.mf_authorized_users where user_id = auth.uid()) $$;
@@ -45,7 +51,7 @@ revoke all on function mf_is_authorized() from anon;
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles_mf','customers_mf','products_mf','stock_out_expected_mf','stock_out_mf','qr_codes_mf','deliveries_mf'] loop
+  foreach t in array array['profiles_mf','customers_mf','products_mf','stock_out_expected_mf','stock_out_mf','qr_codes_mf','deliveries_mf','delivery_items_mf'] loop
     execute format('alter table %I enable row level security', t);
     execute format('create policy mf_m1_restrict on %I as restrictive for all to authenticated using (mf_is_authorized()) with check (mf_is_authorized())', t);
   end loop;
@@ -61,6 +67,7 @@ create policy stock_out_expected_all on stock_out_expected_mf for all to authent
 create policy stock_out_all on stock_out_mf for all to authenticated using (true) with check (true);
 create policy qr_all on qr_codes_mf for all to authenticated using (true) with check (true);
 create policy deliveries_all on deliveries_mf for all to authenticated using (true) with check (true);
+create policy delivery_items_all on delivery_items_mf for all to authenticated using (true) with check (true);
 
 -- live bodies (copied)
 create function rename_customer_references(p_old text, p_new text) returns jsonb language plpgsql set search_path = public as $$
@@ -120,4 +127,7 @@ insert into stock_out_expected_mf (product_id, expected_quantity, customer_name,
   values ('22222222-0000-0000-0000-000000000001', 5, 'ลูกค้า ก', 'ชั้น 5');
 insert into stock_out_mf (product_id, quantity, customer_name, project_name)
   values ('22222222-0000-0000-0000-000000000001', 2, 'ลูกค้า ก', 'ชั้น 5');
-insert into deliveries_mf (customer_name, project_name) values ('ลูกค้า ก', 'ชั้น 5');
+insert into deliveries_mf (id, customer_name, project_name) values ('33333333-0000-0000-0000-000000000001', 'ลูกค้า ก', 'ชั้น 5');
+-- legacy round line from the legacy expected item
+insert into delivery_items_mf (delivery_id, expected_id, product_id, quantity)
+  select '33333333-0000-0000-0000-000000000001', id, product_id, 2 from stock_out_expected_mf limit 1;

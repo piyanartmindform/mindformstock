@@ -21,7 +21,7 @@ interface Expected {
   products_mf?: { name: string; model: string | null; unit: string };
 }
 
-export function EditExpectedOutForm({ expected }: { expected: Expected }) {
+export function EditExpectedOutForm({ expected, projectLocked = false }: { expected: Expected; projectLocked?: boolean }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -91,6 +91,8 @@ export function EditExpectedOutForm({ expected }: { expected: Expected }) {
         customerName={customerInput}
         defaultProjectId={expected.project_id ?? ""}
         defaultProjectName={expected.project_name ?? ""}
+        lockLink={projectLocked}
+        lockReason={projectLocked ? "รายการนี้ขายออกหรืออยู่ในรอบส่งแล้ว จึงเปลี่ยนการเชื่อมโปรเจกต์ไม่ได้" : undefined}
       />
 
       <div className="flex flex-col gap-1.5">

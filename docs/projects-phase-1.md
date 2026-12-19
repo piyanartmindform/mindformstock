@@ -25,6 +25,10 @@ Forward-only and additive. It runs in a single transaction, is safe to re-run, a
 | trigger `projects_mf_before_write` | generates the code and protects id/code/created_*. Blocks changing the customer once records are linked; the error message says what to do |
 | `stock_out_expected_mf`, `stock_out_mf`, `deliveries_mf` | `+ project_id uuid NULL → projects_mf ON DELETE RESTRICT` + partial index |
 | trigger `mf_check_project_customer` (on the 3 tables) | rejects a project_id whose customer ≠ the row's `customer_name`. The message gives the cause and the fix (unlink first, or pick that customer's project) |
+| triggers `mf_check_stock_out_expected_project`, `mf_check_delivery_item_project` | one project per chain: a stock-out made from an expected item has that item's `project_id`; a delivery line from an expected item belongs to a round with the same `project_id` (NULL = "not linked" must match NULL, so legacy rows stay valid). Custom delivery lines (no expected item) are free |
+| triggers `mf_lock_expected_project`, `mf_lock_delivery_project` | an expected item that is already sold or in a round can't change/lose its project; a round can't change project while it holds lines of another project. Other fields stay editable |
+| `rename_customer(customer_id, new_name)` (new) | renames the customer **and** every text copy (`rename_customer_references`) in one transaction. SECURITY INVOKER (RLS applies); granted to authenticated, not anon |
+| `rename_customer_project` (replaced, same signature) | same as before, but the project-text rename skips rows linked to a project (and QR codes of linked sales/expected items), so two projects with the same name can't be relabelled or moved together. A real customer rename still updates all rows |
 | `mf_user_directory()` (new) | returns only `id, full_name` of profiles, only to allowlisted users. Lets Staff see the "ผู้รับผิดชอบ" name (profiles_mf RLS otherwise shows only their own row) |
 
 `customer_name` / `project_name` are kept as they are. When a project is picked, its name is stored in `project_name` as a snapshot, so prints, QR and history keep working. Renaming a project later does not rewrite those snapshots.
@@ -42,9 +46,12 @@ Forward-only and additive. It runs in a single transaction, is safe to re-run, a
 
 ### Effects on existing functions
 
-- Renaming a customer (customer page → `rename_customer_references`) still works with linked rows.
-- If `rename_customer_project` (stock-out edit with "เปลี่ยนที่อื่นด้วย") would move linked rows to another **existing** customer, the whole call is refused and nothing changes. The screen shows the cause and how to fix it.
-- In stock-out edit, changing only the project link no longer triggers the name-propagation rename. Otherwise picking a project would relabel other rows.
+- Renaming a customer (customer page) now calls `rename_customer`: all or nothing. The other details (phone, address…) are saved first. If the rename fails the screen says so, and the old name is still used everywhere.
+- Stock-out edit ("เปลี่ยนที่อื่นด้วย") now runs `rename_customer_project` **before** saving the row, so a failed rename changes nothing. The option is hidden for project-linked rows: their project name comes from the project.
+- In stock-out edit, changing only the project link does not trigger the rename. A stock-out made from an expected item shows the project read-only (it follows the expected item).
+- Expected-item edit shows the project read-only once the item is sold or in a round, with the reason.
+- Delivery detail: "add item" candidates come only from the round's project (or only unlinked items for an unlinked round). A linked round's project name is read-only.
+- Lists/reports group by `project_id` when linked, else by customer + project name as before: รายการรอส่ง list, its work-order print (now selects by `projectId`; print layout unchanged), stock-out history in reports, and the warranty list (uses the project of the QR's sale/expected item).
 - Deleting a customer who has projects is blocked by the FK. The customer page now shows the reason; before, the delete error was ignored.
 
 ## 3. Release, backup and rollback
@@ -63,5 +70,6 @@ Rollback:
 
 - Old records are not matched to projects (Brief 4.4 #6). A read-only list of candidates can be a separate task.
 - Delivery header edit has no project picker. A round is linked when it is created from a linked group, and existing rounds stay unlinked.
-- Print pages, the warranty list, reports and the stock-out history list still show and group by names. Print output is unchanged on purpose.
-- The "add item" candidates on delivery detail still come from the same customer (any project), as before.
+- QR codes have no `project_id` of their own. The warranty list uses the project of the linked sale/expected item; a QR without either link groups by name as before.
+- Reports and the รายการรอส่ง/delivery pages embed `projects_mf`, so they need the migration. On a Preview pointed at Production before the migration is applied, these pages fail to load; that is expected under the release order above.
+- Existing (pre-existing, unchanged): live `rename_customer_project` is also executable by `anon`. It runs as the caller, so RLS still blocks anon writes. `create or replace` keeps that grant; tightening it is a separate decision.
