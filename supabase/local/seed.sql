@@ -80,3 +80,21 @@ on conflict (id) do nothing;
 
 -- PostgREST caches the schema; the public schema was just rebuilt.
 notify pgrst, 'reload schema';
+
+-- customer management (Phase 1.5): contact details, an individual customer, registered warranties
+-- (one active, one expired) and enough extra customers to need a second page (20 per page)
+update customers_mf set contact_person = 'คุณสมชาย ทดสอบ', phone = '081-234-5678', customer_type = 'juristic'
+  where id = 'e2e20000-0000-4000-8000-000000000001';
+insert into customers_mf (id, name, customer_type, contact_person, phone) values
+  ('e2e20000-0000-4000-8000-000000000003', 'ลูกค้าทดสอบ C บุคคล', 'individual', 'คุณมานี ทดสอบ', '089 999 0000')
+on conflict (id) do nothing;
+insert into customers_mf (name, customer_type)
+  select 'ลูกค้าทดสอบ ลำดับ ' || lpad(n::text, 2, '0'), 'juristic' from generate_series(1, 22) n
+on conflict (name) do nothing;
+insert into qr_codes_mf (id, code, qr_number, batch_id, status, product_id, customer_name, project_name,
+                         purchase_date, warranty_months, warranty_expires_at, registered_at) values
+  ('e2e90000-0000-4000-8000-000000000001', 'MF-TEST-9001', 9001, 'TEST-BATCH', 'registered', 'e2e30000-0000-4000-8000-000000000001',
+   'ลูกค้าทดสอบ A', 'งานทดสอบ ชั้น 1', current_date, 12, now() + interval '12 months', now()),
+  ('e2e90000-0000-4000-8000-000000000002', 'MF-TEST-9002', 9002, 'TEST-BATCH', 'registered', 'e2e30000-0000-4000-8000-000000000003',
+   'ลูกค้าทดสอบ A', 'งานเก่า', current_date - 800, 12, now() - interval '400 days', now())
+on conflict (id) do nothing;

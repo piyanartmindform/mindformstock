@@ -5,15 +5,12 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { friendlyDbError } from "@/lib/projects";
-import { Card } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/Badge";
-
-type CustomerType = "juristic" | "individual";
+import { CUSTOMER_TYPE_LABEL, type CustomerType } from "@/lib/customers";
+import { PageHeading, Panel, PanelHead, StatusPill, btnPrimary, btnSecondary } from "../../projects/ui";
 
 interface Props {
   customerName: string;
-  warrantyCount: number;
-  stockOutCount: number;
+  isAdmin: boolean;
   customer: {
     id: string;
     name: string;
@@ -26,7 +23,8 @@ interface Props {
   } | null;
 }
 
-export function CustomerDetailActions({ customerName, warrantyCount, stockOutCount, customer }: Props) {
+// Customer workspace heading: name, type, edit/delete and (admin) create project. Save/delete logic unchanged.
+export function CustomerDetailActions({ customerName, isAdmin, customer }: Props) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(customer?.name ?? customerName);
@@ -117,138 +115,113 @@ export function CustomerDetailActions({ customerName, warrantyCount, stockOutCou
     router.refresh();
   }
 
+  const input =
+    "w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 py-3 text-base text-ink focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
+  const typeButton = (t: CustomerType) =>
+    `h-12 flex-1 rounded-[9px] border text-sm font-semibold ${
+      editCustomerType === t ? "border-brand bg-brand text-white" : "border-[#d5dee7] bg-white text-ink"
+    }`;
+  const contact = [customer?.contact_person, customer?.phone].filter(Boolean).join(" · ");
+
   return (
-    <div className="pt-2">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <Link href="/customers" className="text-brand text-sm">← รายชื่อลูกค้า</Link>
-          <div className="flex items-center gap-2 mt-2">
-            <h1 className="text-xl font-bold text-gray-900 truncate">{customerName}</h1>
-            {customer && (
-              <Badge variant="gray">{customer.customer_type === "individual" ? "บุคคลธรรมดา" : "นิติบุคคล"}</Badge>
-            )}
-          </div>
-          <p className="text-gray-500 text-sm">
-            {warrantyCount} ประกัน · {stockOutCount} รายการขาย
-          </p>
-        </div>
-        {customer && !editing && (
-          <div className="flex gap-1 shrink-0 pt-6">
-            <button
-              onClick={() => setEditing(true)}
-              className="p-2 text-gray-400 hover:text-brand active:text-brand"
-              aria-label="แก้ไข"
-            >
-              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z" />
-                <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 13.5v4.875c0 .621-.504 1.125-1.125 1.125H5.625a1.125 1.125 0 01-1.125-1.125V6.75c0-.621.504-1.125 1.125-1.125h4.875" />
-              </svg>
-            </button>
-            <button
-              onClick={handleDelete}
-              disabled={deleting}
-              className="p-2 text-gray-400 hover:text-red-500 active:text-red-600 disabled:opacity-50"
-              aria-label="ลบ"
-            >
-              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-        )}
-      </div>
+    <div className="space-y-4">
+      <PageHeading
+        eyebrow="CUSTOMER"
+        title={customerName}
+        titleExtra={
+          customer && (
+            <StatusPill tone={customer.customer_type === "individual" ? "info" : "gray"}>
+              {CUSTOMER_TYPE_LABEL[customer.customer_type]}
+            </StatusPill>
+          )
+        }
+        sub={customer ? contact || "ยังไม่มีข้อมูลผู้ติดต่อ" : "ชื่อนี้มีในประวัติขาย/ประกัน แต่ยังไม่อยู่ในรายชื่อลูกค้า"}
+        actions={
+          customer &&
+          !editing && (
+            <>
+              {isAdmin && (
+                <Link href={`/projects/new?customer=${customer.id}`} className={`${btnPrimary} h-12`}>
+                  + สร้างโปรเจกต์
+                </Link>
+              )}
+              <button type="button" onClick={() => setEditing(true)} className={`${btnSecondary} h-12`}>
+                แก้ไขข้อมูล
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={deleting}
+                className={`${btnSecondary} h-12 text-red-600 disabled:opacity-50`}
+              >
+                {deleting ? "กำลังลบ..." : "ลบ"}
+              </button>
+            </>
+          )
+        }
+      />
 
       {!editing && error && (
-        <p role="alert" className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>
-      )}
-
-      {customer && !editing && (customer.contact_person || customer.phone || customer.address || customer.tax_id) && (
-        <Card className="py-3 mt-3 space-y-1">
-          {customer.contact_person && (
-            <p className="text-sm text-gray-700">ผู้ติดต่อ: {customer.contact_person}</p>
-          )}
-          {customer.phone && <p className="text-sm text-gray-700">โทร: {customer.phone}</p>}
-          {customer.address && <p className="text-sm text-gray-700 whitespace-pre-line">ที่อยู่: {customer.address}</p>}
-          {customer.tax_id && <p className="text-sm text-gray-700">เลขผู้เสียภาษี: {customer.tax_id}</p>}
-        </Card>
+        <p role="alert" className="rounded-[10px] border border-[#f3c9c5] bg-[#fdebe9] px-4 py-3 text-sm text-[#9b2f29]">{error}</p>
       )}
 
       {customer && editing && (
-        <Card className="py-4 mt-3 border-brand/30 bg-brand/5">
-          <div className="space-y-2">
-            <input
-              value={editName}
-              onChange={(e) => setEditName(e.target.value)}
-              placeholder="ชื่อลูกค้า / บริษัท *"
-              className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
-            />
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setEditCustomerType("juristic")}
-                className={`flex-1 h-11 rounded-xl text-sm font-medium border ${editCustomerType === "juristic" ? "bg-brand text-white border-brand" : "bg-white text-gray-600 border-gray-300"}`}
-              >
-                นิติบุคคล
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditCustomerType("individual")}
-                className={`flex-1 h-11 rounded-xl text-sm font-medium border ${editCustomerType === "individual" ? "bg-brand text-white border-brand" : "bg-white text-gray-600 border-gray-300"}`}
-              >
-                บุคคลธรรมดา
-              </button>
+        <Panel className="border-[#b9def1]">
+          <PanelHead
+            title="แก้ไขข้อมูลลูกค้า"
+            sub="เปลี่ยนชื่อแล้ว ประวัติขาย รายการรอส่ง ประกัน และรอบส่งจะเปลี่ยนตามทั้งหมดในครั้งเดียว"
+          />
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="block md:col-span-2">
+              <span className="mb-1 block text-sm font-semibold text-ink">ชื่อลูกค้า / บริษัท *</span>
+              <input value={editName} onChange={(e) => setEditName(e.target.value)} className={input} />
+            </label>
+            <div className="md:col-span-2">
+              <span className="mb-1 block text-sm font-semibold text-ink">ประเภท</span>
+              <div className="flex gap-2">
+                <button type="button" aria-pressed={editCustomerType === "juristic"} onClick={() => setEditCustomerType("juristic")} className={typeButton("juristic")}>
+                  {CUSTOMER_TYPE_LABEL.juristic}
+                </button>
+                <button type="button" aria-pressed={editCustomerType === "individual"} onClick={() => setEditCustomerType("individual")} className={typeButton("individual")}>
+                  {CUSTOMER_TYPE_LABEL.individual}
+                </button>
+              </div>
             </div>
-            <input
-              value={editContactPerson}
-              onChange={(e) => setEditContactPerson(e.target.value)}
-              placeholder="ชื่อผู้ติดต่อ"
-              className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
-            />
-            <input
-              value={editPhone}
-              onChange={(e) => setEditPhone(e.target.value)}
-              placeholder="เบอร์ติดต่อ"
-              inputMode="tel"
-              className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
-            />
-            <textarea
-              value={editAddress}
-              onChange={(e) => setEditAddress(e.target.value)}
-              placeholder="ที่อยู่บริษัท"
-              rows={2}
-              className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand resize-none"
-            />
-            <input
-              value={editTaxId}
-              onChange={(e) => setEditTaxId(e.target.value)}
-              placeholder="เลขประจำตัวผู้เสียภาษี (Tax ID)"
-              inputMode="numeric"
-              className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
-            />
-            <input
-              value={editNotes}
-              onChange={(e) => setEditNotes(e.target.value)}
-              placeholder="หมายเหตุ (ถ้ามี)"
-              className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
-            />
-            {error && <p className="text-xs text-red-500">{error}</p>}
-            <div className="flex gap-2">
+            <label className="block">
+              <span className="mb-1 block text-sm font-semibold text-ink">ชื่อผู้ติดต่อ</span>
+              <input value={editContactPerson} onChange={(e) => setEditContactPerson(e.target.value)} className={input} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-sm font-semibold text-ink">เบอร์ติดต่อ</span>
+              <input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} inputMode="tel" className={input} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-sm font-semibold text-ink">เลขประจำตัวผู้เสียภาษี (Tax ID)</span>
+              <input value={editTaxId} onChange={(e) => setEditTaxId(e.target.value)} inputMode="numeric" className={input} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-sm font-semibold text-ink">หมายเหตุ</span>
+              <input value={editNotes} onChange={(e) => setEditNotes(e.target.value)} className={input} />
+            </label>
+            <label className="block md:col-span-2">
+              <span className="mb-1 block text-sm font-semibold text-ink">ที่อยู่บริษัท</span>
+              <textarea value={editAddress} onChange={(e) => setEditAddress(e.target.value)} rows={2} className={`${input} resize-none`} />
+            </label>
+            {error && <p role="alert" className="text-sm text-[#9b2f29] md:col-span-2">{error}</p>}
+            <div className="flex gap-2 md:col-span-2 md:justify-end">
               <button
-                onClick={handleSave}
-                disabled={saving}
-                className="flex-1 h-11 bg-brand text-white rounded-xl text-sm font-medium disabled:opacity-50"
-              >
-                {saving ? "กำลังบันทึก..." : "บันทึก"}
-              </button>
-              <button
+                type="button"
                 onClick={() => { setEditing(false); setError(""); }}
-                className="h-11 px-4 border border-gray-300 rounded-xl text-sm text-gray-600"
+                className={`${btnSecondary} h-12`}
               >
                 ยกเลิก
               </button>
+              <button type="button" onClick={handleSave} disabled={saving} className={`${btnPrimary} h-12 flex-1 disabled:opacity-50 md:flex-none`}>
+                {saving ? "กำลังบันทึก..." : "บันทึก"}
+              </button>
             </div>
           </div>
-        </Card>
+        </Panel>
       )}
     </div>
   );

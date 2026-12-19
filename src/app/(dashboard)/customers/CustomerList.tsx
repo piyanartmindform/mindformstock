@@ -1,13 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { Card } from "@/components/ui/Card";
-import Link from "next/link";
+import { CUSTOMER_TYPE_LABEL, fetchAllRows, type CustomerType } from "@/lib/customers";
+import { PageHeading, Panel, PanelHead, btnPrimary, btnSecondary } from "../projects/ui";
 
 const CSV_HEADERS = ["ชื่อลูกค้า/บริษัท", "ประเภท (นิติบุคคล/บุคคลธรรมดา)", "ชื่อผู้ติดต่อ", "เบอร์ติดต่อ", "ที่อยู่บริษัท", "Tax ID", "หมายเหตุ"];
-
-type CustomerType = "juristic" | "individual";
 
 function parseCustomerType(value: string): CustomerType | null {
   const v = value.trim();
@@ -34,10 +33,6 @@ function findBestMatch(name: string, candidates: string[]): string {
     return cn.length >= 4 && norm.length >= 4 && (cn.includes(norm) || norm.includes(cn));
   });
   return partial ?? "";
-}
-
-function displayCustomerName(name: string): string {
-  return name.replace(/^บริษัท\s*/, "").trim() || name;
 }
 
 function parseCSV(text: string): string[][] {
@@ -71,19 +66,6 @@ function parseCSV(text: string): string[][] {
   return rows;
 }
 
-interface Customer {
-  id: string;
-  name: string;
-  notes: string | null;
-  contact_person: string | null;
-  phone: string | null;
-  address: string | null;
-  tax_id: string | null;
-  customer_type: CustomerType;
-  warrantyCount: number;
-  saleCount: number;
-}
-
 interface ImportRow {
   name: string;
   customer_type: CustomerType | null;
@@ -95,9 +77,15 @@ interface ImportRow {
   matchTarget: string; // "" = สร้างลูกค้าใหม่, ไม่ว่าง = รวมเข้ากับลูกค้าเดิมชื่อนี้
 }
 
-export function CustomerList({ customers: initial }: { customers: Customer[] }) {
-  const [customers, setCustomers] = useState(initial);
-  const [query, setQuery] = useState("");
+type Message = { type: "success" | "error"; text: string };
+
+const input =
+  "w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 py-3 text-base text-ink placeholder:text-[#8793a2] focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
+
+// Page heading with "+ เพิ่มลูกค้า" and a secondary "เพิ่มเติม" menu (CSV template / import),
+// plus the add form and the import review. Saved changes refresh the server-rendered list and counts.
+export function CustomerToolbar({ customers }: { customers: { id: string; name: string }[] }) {
+  const router = useRouter();
   const [showAdd, setShowAdd] = useState(false);
   const [newName, setNewName] = useState("");
   const [newCustomerType, setNewCustomerType] = useState<CustomerType>("juristic");
@@ -108,16 +96,27 @@ export function CustomerList({ customers: initial }: { customers: Customer[] }) 
   const [newNotes, setNewNotes] = useState("");
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState("");
+  const [message, setMessage] = useState<Message | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
-  const [importMessage, setImportMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [pendingImport, setPendingImport] = useState<ImportRow[] | null>(null);
   const [mappingOptions, setMappingOptions] = useState<string[]>([]);
   const [confirmingImport, setConfirmingImport] = useState(false);
 
-  const filtered = query.trim()
-    ? customers.filter((c) => c.name.toLowerCase().includes(query.toLowerCase()))
-    : customers;
+  useEffect(() => {
+    if (!menuOpen) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [menuOpen]);
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -125,27 +124,21 @@ export function CustomerList({ customers: initial }: { customers: Customer[] }) 
     setAdding(true);
     setAddError("");
     const supabase = createClient();
-    const { data, error } = await supabase
-      .from("customers_mf")
-      .insert({
-        name: newName.trim(),
-        customer_type: newCustomerType,
-        contact_person: newContactPerson.trim() || null,
-        phone: newPhone.trim() || null,
-        address: newAddress.trim() || null,
-        tax_id: newTaxId.trim() || null,
-        notes: newNotes.trim() || null,
-      })
-      .select("id, name, notes, contact_person, phone, address, tax_id, customer_type")
-      .single();
+    const { error } = await supabase.from("customers_mf").insert({
+      name: newName.trim(),
+      customer_type: newCustomerType,
+      contact_person: newContactPerson.trim() || null,
+      phone: newPhone.trim() || null,
+      address: newAddress.trim() || null,
+      tax_id: newTaxId.trim() || null,
+      notes: newNotes.trim() || null,
+    });
     setAdding(false);
     if (error) {
       setAddError(error.code === "23505" ? "ชื่อลูกค้านี้มีอยู่แล้ว" : error.message);
       return;
     }
-    setCustomers((prev) =>
-      [...prev, { ...data, warrantyCount: 0, saleCount: 0 }].sort((a, b) => a.name.localeCompare(b.name, "th"))
-    );
+    setMessage({ type: "success", text: `เพิ่มลูกค้า "${newName.trim()}" แล้ว` });
     setNewName("");
     setNewCustomerType("juristic");
     setNewContactPerson("");
@@ -154,9 +147,11 @@ export function CustomerList({ customers: initial }: { customers: Customer[] }) 
     setNewTaxId("");
     setNewNotes("");
     setShowAdd(false);
+    router.refresh();
   }
 
   function handleDownloadTemplate() {
+    setMenuOpen(false);
     const csv = "﻿" + CSV_HEADERS.join(",") + "\n";
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -167,35 +162,12 @@ export function CustomerList({ customers: initial }: { customers: Customer[] }) 
     URL.revokeObjectURL(url);
   }
 
-  async function refetchCustomers() {
-    const supabase = createClient();
-    const [custRes, warrantyRes, stockOutRes] = await Promise.all([
-      supabase
-        .from("customers_mf")
-        .select("id, name, notes, contact_person, phone, address, tax_id, customer_type")
-        .order("name"),
-      supabase.from("qr_codes_mf").select("customer_name").eq("status", "registered").not("customer_name", "is", null),
-      supabase.from("stock_out_mf").select("customer_name").not("customer_name", "is", null),
-    ]);
-    const warrantyCount: Record<string, number> = {};
-    for (const w of warrantyRes.data ?? []) warrantyCount[w.customer_name] = (warrantyCount[w.customer_name] ?? 0) + 1;
-    const saleCount: Record<string, number> = {};
-    for (const s of stockOutRes.data ?? []) saleCount[s.customer_name] = (saleCount[s.customer_name] ?? 0) + 1;
-    setCustomers(
-      (custRes.data ?? []).map((c: any) => ({
-        ...c,
-        warrantyCount: warrantyCount[c.name] ?? 0,
-        saleCount: saleCount[c.name] ?? 0,
-      }))
-    );
-  }
-
   async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
     setImporting(true);
-    setImportMessage(null);
+    setMessage(null);
 
     const text = await file.text();
     const rows = parseCSV(text.replace(/^﻿/, ""));
@@ -218,7 +190,7 @@ export function CustomerList({ customers: initial }: { customers: Customer[] }) 
 
     if (uniqueRows.length === 0) {
       setImporting(false);
-      setImportMessage({ type: "error", text: "ไม่พบข้อมูลลูกค้าที่นำเข้าได้ในไฟล์" });
+      setMessage({ type: "error", text: "ไม่พบข้อมูลลูกค้าที่นำเข้าได้ในไฟล์" });
       return;
     }
 
@@ -226,13 +198,23 @@ export function CustomerList({ customers: initial }: { customers: Customer[] }) 
     // เพื่อเสนอให้ผู้ใช้ map ชื่อในไฟล์เข้ากับลูกค้าเดิม แทนที่จะสร้างซ้ำ
     const supabase = createClient();
     const [fromSales, fromWarranty] = await Promise.all([
-      supabase.from("stock_out_mf").select("customer_name").not("customer_name", "is", null),
-      supabase.from("qr_codes_mf").select("customer_name").eq("status", "registered").not("customer_name", "is", null),
+      fetchAllRows<{ customer_name: string | null }>((a, b) =>
+        supabase.from("stock_out_mf").select("customer_name").not("customer_name", "is", null).order("id").range(a, b)
+      ),
+      fetchAllRows<{ customer_name: string | null }>((a, b) =>
+        supabase
+          .from("qr_codes_mf")
+          .select("customer_name")
+          .eq("status", "registered")
+          .not("customer_name", "is", null)
+          .order("id")
+          .range(a, b)
+      ),
     ]);
     const known = new Set<string>();
     customers.forEach((c) => known.add(c.name));
-    (fromSales.data ?? []).forEach((r: any) => r.customer_name && known.add(r.customer_name));
-    (fromWarranty.data ?? []).forEach((r: any) => r.customer_name && known.add(r.customer_name));
+    fromSales.data.forEach((r) => r.customer_name && known.add(r.customer_name));
+    fromWarranty.data.forEach((r) => r.customer_name && known.add(r.customer_name));
     const knownNames = Array.from(known).sort((a, b) => a.localeCompare(b, "th"));
 
     setMappingOptions(knownNames);
@@ -247,7 +229,6 @@ export function CustomerList({ customers: initial }: { customers: Customer[] }) 
   async function handleConfirmImport() {
     if (!pendingImport) return;
     setConfirmingImport(true);
-    setImportMessage(null);
     const supabase = createClient();
 
     const newRows = pendingImport.filter((r) => !r.matchTarget);
@@ -289,78 +270,110 @@ export function CustomerList({ customers: initial }: { customers: Customer[] }) 
       else createdCount += data?.length ?? 0;
     }
 
-    await refetchCustomers();
     setConfirmingImport(false);
     setPendingImport(null);
-    setImportMessage(
+    setMessage(
       errors.length > 0
         ? { type: "error", text: `นำเข้าไม่สำเร็จบางรายการ: ${errors.join("; ")}` }
         : { type: "success", text: `นำเข้าสำเร็จ — สร้างใหม่ ${createdCount} ราย, รวมเข้าลูกค้าเดิม ${mergedCount} ราย` }
     );
+    router.refresh();
   }
 
-  return (
-    <div className="space-y-3">
-      {/* Search + Add */}
-      <div className="flex gap-2">
-        <div className="relative flex-1">
-          <svg className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-          </svg>
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="ค้นหาชื่อลูกค้า..."
-            className="w-full rounded-xl border border-gray-300 bg-white pl-10 pr-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
-          />
-        </div>
-        <button
-          onClick={() => { setShowAdd((v) => !v); setAddError(""); }}
-          className="h-[50px] px-4 bg-brand text-white rounded-xl text-sm font-medium whitespace-nowrap"
-        >
-          + เพิ่ม
-        </button>
-      </div>
+  const typeButton = (t: CustomerType) =>
+    `h-12 flex-1 rounded-[9px] border text-sm font-semibold ${
+      newCustomerType === t ? "border-brand bg-brand text-white" : "border-[#d5dee7] bg-white text-ink"
+    }`;
 
-      {/* Template + Import */}
-      <div className="flex items-center gap-3 text-xs">
-        <button type="button" onClick={handleDownloadTemplate} className="text-brand underline underline-offset-2">
-          ดาวน์โหลด Template (CSV)
-        </button>
-        <span className="text-gray-300">|</span>
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={importing || !!pendingImport}
-          className="text-brand underline underline-offset-2 disabled:opacity-50"
+  return (
+    <div className="space-y-4">
+      <PageHeading
+        eyebrow="CUSTOMERS"
+        title="ลูกค้า"
+        sub="รายชื่อลูกค้า ผู้ติดต่อ และงานที่เกี่ยวข้อง"
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setShowAdd((v) => !v);
+                setAddError("");
+                setMessage(null);
+              }}
+              aria-expanded={showAdd}
+              className={`${btnPrimary} h-12 flex-1 md:flex-none`}
+            >
+              + เพิ่มลูกค้า
+            </button>
+            <div ref={menuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                disabled={importing || !!pendingImport}
+                className={`${btnSecondary} h-12 disabled:opacity-50`}
+              >
+                {importing ? "กำลังอ่านไฟล์..." : "เพิ่มเติม"}
+                <svg aria-hidden className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+                </svg>
+              </button>
+              {menuOpen && (
+                <div
+                  role="menu"
+                  aria-label="เพิ่มเติม"
+                  className="absolute right-0 z-30 mt-1.5 w-60 overflow-hidden rounded-[11px] border border-line bg-white py-1 shadow-lg"
+                >
+                  <button type="button" role="menuitem" onClick={handleDownloadTemplate} className="block min-h-[48px] w-full px-4 text-left text-sm text-ink hover:bg-[#f0f8fc]">
+                    ดาวน์โหลดแม่แบบ CSV
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="block min-h-[48px] w-full px-4 text-left text-sm text-ink hover:bg-[#f0f8fc]"
+                  >
+                    นำเข้ารายชื่อจาก CSV
+                  </button>
+                </div>
+              )}
+              <input ref={fileInputRef} type="file" accept=".csv" onChange={handleImportFile} className="hidden" aria-label="ไฟล์ CSV รายชื่อลูกค้า" />
+            </div>
+          </>
+        }
+      />
+
+      {message && (
+        <p
+          role={message.type === "error" ? "alert" : "status"}
+          className={`rounded-[10px] border px-4 py-3 text-sm ${
+            message.type === "success" ? "border-[#bfe5cf] bg-[#e5f6ed] text-[#16683f]" : "border-[#f3c9c5] bg-[#fdebe9] text-[#9b2f29]"
+          }`}
         >
-          {importing ? "กำลังอ่านไฟล์..." : "นำเข้ารายชื่อจาก CSV"}
-        </button>
-        <input ref={fileInputRef} type="file" accept=".csv" onChange={handleImportFile} className="hidden" />
-      </div>
-      {importMessage && !pendingImport && (
-        <p className={`text-xs ${importMessage.type === "success" ? "text-green-600" : "text-red-500"}`}>
-          {importMessage.text}
+          {message.text}
         </p>
       )}
 
       {/* Import mapping review */}
       {pendingImport && (
-        <Card className="p-4 space-y-3 border-brand/30 bg-brand/5">
-          <div>
-            <p className="text-sm font-semibold text-gray-900">ตรวจสอบก่อนนำเข้า ({pendingImport.length} รายชื่อ)</p>
-            <p className="text-xs text-gray-500 mt-0.5">
-              ถ้าชื่อนี้เป็นลูกค้าที่มีอยู่แล้ว (เช่น ชื่อย่อ/ชื่อเต็มต่างกัน) เลือก &quot;ลูกค้าเดิม&quot; เพื่อรวมข้อมูลเข้าไปแทนการสร้างซ้ำ
-            </p>
-          </div>
-          <div className="space-y-2 max-h-96 overflow-y-auto">
+        <Panel className="border-[#b9def1]">
+          <PanelHead
+            title={`ตรวจสอบก่อนนำเข้า (${pendingImport.length} รายชื่อ)`}
+            sub="ถ้าชื่อนี้เป็นลูกค้าที่มีอยู่แล้ว (เช่น ชื่อย่อ/ชื่อเต็มต่างกัน) เลือก “ลูกค้าเดิม” เพื่อรวมข้อมูลเข้าไปแทนการสร้างซ้ำ"
+          />
+          <div className="grid max-h-96 gap-2 overflow-y-auto md:grid-cols-2">
             {pendingImport.map((row, idx) => (
-              <div key={idx} className="rounded-xl border border-gray-200 bg-white p-3 space-y-1.5">
-                <p className="text-sm font-medium text-gray-900">{row.name}</p>
+              <div key={idx} className="space-y-1.5 rounded-[11px] border border-line p-3">
+                <p className="text-sm font-semibold text-ink">{row.name}</p>
                 <select
                   value={row.matchTarget}
                   onChange={(e) => updateMatchTarget(idx, e.target.value)}
-                  className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand"
+                  aria-label={`จับคู่ ${row.name}`}
+                  className="h-11 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]"
                 >
                   <option value="">— สร้างเป็นลูกค้าใหม่ —</option>
                   {mappingOptions.map((n) => (
@@ -368,137 +381,82 @@ export function CustomerList({ customers: initial }: { customers: Customer[] }) 
                   ))}
                 </select>
                 {row.matchTarget && row.matchTarget !== row.name && (
-                  <p className="text-[11px] text-brand">จะรวมข้อมูลเข้ากับลูกค้าเดิม &quot;{row.matchTarget}&quot;</p>
+                  <p className="text-xs text-[#1676a8]">จะรวมข้อมูลเข้ากับลูกค้าเดิม &quot;{row.matchTarget}&quot;</p>
                 )}
               </div>
             ))}
           </div>
-          {importMessage && (
-            <p className={`text-xs ${importMessage.type === "success" ? "text-green-600" : "text-red-500"}`}>
-              {importMessage.text}
-            </p>
-          )}
-          <div className="flex gap-2">
-            <button
-              onClick={handleConfirmImport}
-              disabled={confirmingImport}
-              className="flex-1 h-11 bg-brand text-white rounded-xl text-sm font-medium disabled:opacity-50"
-            >
+          <div className="mt-4 flex gap-2">
+            <button type="button" onClick={handleConfirmImport} disabled={confirmingImport} className={`${btnPrimary} h-12 flex-1 disabled:opacity-50 md:flex-none`}>
               {confirmingImport ? "กำลังนำเข้า..." : `ยืนยันนำเข้า (${pendingImport.length})`}
             </button>
             <button
               type="button"
-              onClick={() => { setPendingImport(null); setImportMessage(null); }}
+              onClick={() => {
+                setPendingImport(null);
+              }}
               disabled={confirmingImport}
-              className="h-11 px-4 border border-gray-300 rounded-xl text-sm text-gray-600 disabled:opacity-50"
+              className={`${btnSecondary} h-12 disabled:opacity-50`}
             >
               ยกเลิก
             </button>
           </div>
-        </Card>
+        </Panel>
       )}
 
       {/* Add form */}
       {showAdd && (
-        <form onSubmit={handleAdd} className="rounded-2xl border border-brand/30 bg-brand/5 p-4 space-y-3">
-          <p className="text-sm font-semibold text-gray-900">เพิ่มลูกค้าใหม่</p>
-          <input
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="ชื่อลูกค้า / บริษัท *"
-            required
-            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
-          />
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setNewCustomerType("juristic")}
-              className={`flex-1 h-11 rounded-xl text-sm font-medium border ${newCustomerType === "juristic" ? "bg-brand text-white border-brand" : "bg-white text-gray-600 border-gray-300"}`}
-            >
-              นิติบุคคล
-            </button>
-            <button
-              type="button"
-              onClick={() => setNewCustomerType("individual")}
-              className={`flex-1 h-11 rounded-xl text-sm font-medium border ${newCustomerType === "individual" ? "bg-brand text-white border-brand" : "bg-white text-gray-600 border-gray-300"}`}
-            >
-              บุคคลธรรมดา
-            </button>
-          </div>
-          <input
-            value={newContactPerson}
-            onChange={(e) => setNewContactPerson(e.target.value)}
-            placeholder="ชื่อผู้ติดต่อ"
-            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
-          />
-          <input
-            value={newPhone}
-            onChange={(e) => setNewPhone(e.target.value)}
-            placeholder="เบอร์ติดต่อ"
-            inputMode="tel"
-            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
-          />
-          <textarea
-            value={newAddress}
-            onChange={(e) => setNewAddress(e.target.value)}
-            placeholder="ที่อยู่บริษัท"
-            rows={2}
-            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand resize-none"
-          />
-          <input
-            value={newTaxId}
-            onChange={(e) => setNewTaxId(e.target.value)}
-            placeholder="เลขประจำตัวผู้เสียภาษี (Tax ID)"
-            inputMode="numeric"
-            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
-          />
-          <input
-            value={newNotes}
-            onChange={(e) => setNewNotes(e.target.value)}
-            placeholder="หมายเหตุ (ถ้ามี)"
-            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
-          />
-          {addError && <p className="text-xs text-red-500">{addError}</p>}
-          <div className="flex gap-2">
-            <button type="submit" disabled={adding} className="flex-1 h-11 bg-brand text-white rounded-xl text-sm font-medium disabled:opacity-50">
-              {adding ? "กำลังบันทึก..." : "บันทึก"}
-            </button>
-            <button type="button" onClick={() => setShowAdd(false)} className="h-11 px-4 border border-gray-300 rounded-xl text-sm text-gray-600">
-              ยกเลิก
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* List */}
-      {filtered.length === 0 ? (
-        <p className="text-center text-gray-400 text-sm py-8">
-          {customers.length === 0 ? "ยังไม่มีรายชื่อลูกค้า — กด + เพิ่ม" : "ไม่พบรายการ"}
-        </p>
-      ) : (
-        <div className="space-y-2">
-          {filtered.map((c) => (
-            <Link key={c.id} href={`/customers/${encodeURIComponent(c.name)}`}>
-              <Card className="py-3 active:scale-95 transition-transform">
-                <div className="flex items-center gap-2">
-                  <p className="font-semibold text-gray-900 text-sm">{displayCustomerName(c.name)}</p>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-500 whitespace-nowrap">
-                    {c.customer_type === "individual" ? "บุคคลธรรมดา" : "นิติบุคคล"}
-                  </span>
-                </div>
-                {c.notes && <p className="text-xs text-gray-400 mt-0.5">{c.notes}</p>}
-                <div className="flex gap-3 mt-1">
-                  {c.warrantyCount > 0 && (
-                    <span className="text-xs text-brand">{c.warrantyCount} ประกัน</span>
-                  )}
-                  {c.saleCount > 0 && (
-                    <span className="text-xs text-gray-400">{c.saleCount} รายการขาย</span>
-                  )}
-                </div>
-              </Card>
-            </Link>
-          ))}
-        </div>
+        <Panel className="border-[#b9def1]">
+          <PanelHead title="เพิ่มลูกค้าใหม่" sub="ชื่อลูกค้าใช้ซ้ำกันไม่ได้" />
+          <form onSubmit={handleAdd} className="grid gap-3 md:grid-cols-2">
+            <label className="block md:col-span-2">
+              <span className="mb-1 block text-sm font-semibold text-ink">ชื่อลูกค้า / บริษัท *</span>
+              <input value={newName} onChange={(e) => setNewName(e.target.value)} required className={input} />
+            </label>
+            <div className="md:col-span-2">
+              <span className="mb-1 block text-sm font-semibold text-ink">ประเภท</span>
+              <div className="flex gap-2">
+                <button type="button" aria-pressed={newCustomerType === "juristic"} onClick={() => setNewCustomerType("juristic")} className={typeButton("juristic")}>
+                  {CUSTOMER_TYPE_LABEL.juristic}
+                </button>
+                <button type="button" aria-pressed={newCustomerType === "individual"} onClick={() => setNewCustomerType("individual")} className={typeButton("individual")}>
+                  {CUSTOMER_TYPE_LABEL.individual}
+                </button>
+              </div>
+            </div>
+            <label className="block">
+              <span className="mb-1 block text-sm font-semibold text-ink">ชื่อผู้ติดต่อ</span>
+              <input value={newContactPerson} onChange={(e) => setNewContactPerson(e.target.value)} className={input} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-sm font-semibold text-ink">เบอร์ติดต่อ</span>
+              <input value={newPhone} onChange={(e) => setNewPhone(e.target.value)} inputMode="tel" className={input} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-sm font-semibold text-ink">เลขประจำตัวผู้เสียภาษี (Tax ID)</span>
+              <input value={newTaxId} onChange={(e) => setNewTaxId(e.target.value)} inputMode="numeric" className={input} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-sm font-semibold text-ink">หมายเหตุ</span>
+              <input value={newNotes} onChange={(e) => setNewNotes(e.target.value)} className={input} />
+            </label>
+            <label className="block md:col-span-2">
+              <span className="mb-1 block text-sm font-semibold text-ink">ที่อยู่บริษัท</span>
+              <textarea value={newAddress} onChange={(e) => setNewAddress(e.target.value)} rows={2} className={`${input} resize-none`} />
+            </label>
+            {addError && (
+              <p role="alert" className="text-sm text-[#9b2f29] md:col-span-2">{addError}</p>
+            )}
+            <div className="flex gap-2 md:col-span-2 md:justify-end">
+              <button type="button" onClick={() => setShowAdd(false)} className={`${btnSecondary} h-12`}>
+                ยกเลิก
+              </button>
+              <button type="submit" disabled={adding} className={`${btnPrimary} h-12 flex-1 disabled:opacity-50 md:flex-none`}>
+                {adding ? "กำลังบันทึก..." : "บันทึกลูกค้า"}
+              </button>
+            </div>
+          </form>
+        </Panel>
       )}
     </div>
   );

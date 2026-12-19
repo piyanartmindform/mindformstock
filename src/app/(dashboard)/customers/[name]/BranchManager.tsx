@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { Card } from "@/components/ui/Card";
+import { Panel, PanelHead } from "../../projects/ui";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 
@@ -61,58 +61,63 @@ export function BranchManager({ customerId, initialBranches }: { customerId: str
   }
 
   return (
-    <div>
-      <h2 className="font-semibold text-gray-900 mb-3">สาขา / โปรเจค</h2>
+    <Panel>
+      <PanelHead title="สาขา / โปรเจค" sub="ชื่อสาขาหรือหน้างานที่ใช้เลือกตอนขายออก" />
       <div className="space-y-2">
         <div className="flex gap-2">
           <Input
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="ชื่อสาขา / โปรเจคใหม่"
+            aria-label="ชื่อสาขา / โปรเจคใหม่"
             onKeyDown={(e) => e.key === "Enter" && addBranch()}
             className="flex-1"
           />
           <Button onClick={addBranch} loading={loading} className="shrink-0">+ เพิ่ม</Button>
         </div>
-        {error && <p className="text-xs text-red-500">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
 
-        {branches.map((b) => (
-          <Card key={b.id} className="py-3 flex items-center justify-between gap-2">
-            {editId === b.id ? (
-              <>
-                <Input
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && saveEdit(b.id)}
-                  className="flex-1 h-9"
-                  autoFocus
-                />
-                <Button size="sm" onClick={() => saveEdit(b.id)}>บันทึก</Button>
-                <Button size="sm" variant="ghost" onClick={() => setEditId(null)}>ยกเลิก</Button>
-              </>
-            ) : (
-              <>
-                <span className="text-sm font-medium text-gray-900 flex-1">{b.name}</span>
-                <button
-                  onClick={() => { setEditId(b.id); setEditName(b.name); }}
-                  className="text-xs text-brand hover:underline px-1"
-                >
-                  แก้ไข
-                </button>
-                <button
-                  onClick={() => deleteBranch(b.id)}
-                  className="text-xs text-red-500 hover:underline px-1"
-                >
-                  ลบ
-                </button>
-              </>
-            )}
-          </Card>
-        ))}
+        {branches.length > 0 && (
+          <ul className="overflow-hidden rounded-[11px] border border-line">
+            {branches.map((b) => (
+              <li key={b.id} className="flex min-h-[52px] items-center justify-between gap-2 border-t border-line px-3 py-1.5 first:border-t-0">
+                {editId === b.id ? (
+                  <>
+                    <Input
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && saveEdit(b.id)}
+                      className="flex-1 h-10"
+                      autoFocus
+                    />
+                    <Button size="sm" onClick={() => saveEdit(b.id)}>บันทึก</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setEditId(null)}>ยกเลิก</Button>
+                  </>
+                ) : (
+                  <>
+                    <span className="flex-1 text-sm font-medium text-ink">{b.name}</span>
+                    <button
+                      onClick={() => { setEditId(b.id); setEditName(b.name); }}
+                      className="min-h-[44px] px-2 text-sm font-semibold text-[#1676a8] hover:underline"
+                    >
+                      แก้ไข
+                    </button>
+                    <button
+                      onClick={() => deleteBranch(b.id)}
+                      className="min-h-[44px] px-2 text-sm font-semibold text-red-600 hover:underline"
+                    >
+                      ลบ
+                    </button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
         {branches.length === 0 && (
-          <p className="text-sm text-gray-400 text-center py-4">ยังไม่มีสาขา/โปรเจค</p>
+          <p className="py-4 text-center text-sm text-muted">ยังไม่มีสาขา/โปรเจค</p>
         )}
       </div>
-    </div>
+    </Panel>
   );
 }

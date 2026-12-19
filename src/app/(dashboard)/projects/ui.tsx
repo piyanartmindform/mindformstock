@@ -1,5 +1,6 @@
 // Shared building blocks for the Projects screens, styled after the approved prototype
 // (GPT/mindform-projects-prototype.html): page heading, summary cards, panels and status pills.
+import Link from "next/link";
 import { cn } from "@/lib/utils";
 
 export type Tone = "success" | "warning" | "danger" | "info" | "gray";
@@ -98,3 +99,27 @@ export const btnPrimary =
 export const btnSecondary =
   "inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] border border-line bg-white px-4 text-sm font-semibold text-ink hover:bg-[#f1f7fb] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#9dd8f4]";
 export const linkText = "text-sm font-semibold text-[#1676a8] hover:underline";
+
+// Header + rows sharing one grid: stacked on mobile, table-like from md up (single DOM, no duplicate text).
+export function RowTable({ cols, head, children }: { cols: string; head: string[]; children: React.ReactNode }) {
+  return (
+    <div className="overflow-hidden rounded-[11px] border border-line">
+      <div className={`hidden bg-[#f7f9fb] px-4 py-2.5 text-xs font-semibold text-muted md:grid md:items-center md:gap-4 ${cols}`}>
+        {head.map((h, i) => (
+          <span key={i}>{h}</span>
+        ))}
+      </div>
+      <ul>{children}</ul>
+    </div>
+  );
+}
+
+export function Row({ cols, href, children }: { cols: string; href: string; children: React.ReactNode }) {
+  return (
+    <li className="border-t border-line first:border-t-0 md:first:border-t">
+      <Link href={href} className={`flex flex-col gap-1 px-4 py-3.5 hover:bg-[#f0f8fc] active:bg-[#e7f4fc] md:grid md:items-center md:gap-4 ${cols}`}>
+        {children}
+      </Link>
+    </li>
+  );
+}

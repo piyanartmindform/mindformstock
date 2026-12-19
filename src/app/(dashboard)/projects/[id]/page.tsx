@@ -12,7 +12,7 @@ import {
   formatProjectDate,
   type ProjectStatus,
 } from "@/lib/projects";
-import { PageHeading, StatCard, Panel, PanelHead, StatusPill, EmptyState, btnSecondary, linkText } from "../ui";
+import { PageHeading, StatCard, Panel, PanelHead, StatusPill, EmptyState, RowTable, Row, btnSecondary, linkText } from "../ui";
 
 export const dynamic = "force-dynamic";
 
@@ -386,30 +386,6 @@ function TaskRow({
           {linkLabel}
         </Link>
       )}
-    </li>
-  );
-}
-
-// Header + rows sharing one grid: stacked on mobile, table-like from md up (single DOM, no duplicate text).
-function RowTable({ cols, head, children }: { cols: string; head: string[]; children: React.ReactNode }) {
-  return (
-    <div className="overflow-hidden rounded-[11px] border border-line">
-      <div className={`hidden bg-[#f7f9fb] px-4 py-2.5 text-xs font-semibold text-muted md:grid md:items-center md:gap-4 ${cols}`}>
-        {head.map((h, i) => (
-          <span key={i}>{h}</span>
-        ))}
-      </div>
-      <ul>{children}</ul>
-    </div>
-  );
-}
-
-function Row({ cols, href, children }: { cols: string; href: string; children: React.ReactNode }) {
-  return (
-    <li className="border-t border-line first:border-t-0 md:first:border-t">
-      <Link href={href} className={`flex flex-col gap-1 px-4 py-3.5 hover:bg-[#f0f8fc] active:bg-[#e7f4fc] md:grid md:items-center md:gap-4 ${cols}`}>
-        {children}
-      </Link>
     </li>
   );
 }
