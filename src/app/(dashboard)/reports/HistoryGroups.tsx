@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { Card } from "@/components/ui/Card";
 import { formatDateRange, formatDateShort } from "@/lib/utils";
+import { projectGroupKey } from "@/lib/projects";
 
 type Kind = "in" | "out";
 
@@ -19,11 +20,12 @@ export function HistoryGroups({ items, kind, limit }: { items: any[]; kind: Kind
   const subtitleOf = (i: any) =>
     kind === "in"
       ? i.supplier || "ไม่ระบุซัพพลายเออร์"
-      : `${i.customer_name}${i.project_name ? ` · ${i.project_name}` : ""}`;
+      : `${i.customer_name}${i.project_name ? ` · ${i.project_name}` : ""}${i.project?.project_code ? ` (${i.project.project_code})` : ""}`;
 
   const groups = new Map<string, any[]>();
   for (const i of items) {
-    const key = `${i.product_id}|${subtitleOf(i)}`;
+    // stock-out: customer + project by UUID when linked, so same-name projects stay apart
+    const key = kind === "in" ? `${i.product_id}|${subtitleOf(i)}` : `${i.product_id}|${projectGroupKey(i)}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(i);
   }

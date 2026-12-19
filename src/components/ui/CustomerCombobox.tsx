@@ -10,10 +10,12 @@ interface Props {
   required?: boolean;
   placeholder?: string;
   readOnly?: boolean;
+  onValueChange?: (value: string) => void;
 }
 
-export function CustomerCombobox({ name, label, defaultValue = "", required, placeholder = "ชื่อลูกค้า / บริษัท", readOnly }: Props) {
-  const [value, setValue] = useState(defaultValue);
+export function CustomerCombobox({ name, label, defaultValue = "", required, placeholder = "ชื่อลูกค้า / บริษัท", readOnly, onValueChange }: Props) {
+  const [value, setValueState] = useState(defaultValue);
+  const setValue = (v: string) => { setValueState(v); onValueChange?.(v); };
   const [customers, setCustomers] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);

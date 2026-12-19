@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { CustomerCombobox } from "@/components/ui/CustomerCombobox";
+import { ProjectField } from "@/components/ui/ProjectField";
+import { friendlyDbError } from "@/lib/projects";
 
 interface Expected {
   id: string;
@@ -14,14 +16,16 @@ interface Expected {
   sold_quantity: number;
   customer_name: string;
   project_name: string | null;
+  project_id?: string | null;
   note: string | null;
   products_mf?: { name: string; model: string | null; unit: string };
 }
 
-export function EditExpectedOutForm({ expected }: { expected: Expected }) {
+export function EditExpectedOutForm({ expected, projectLocked = false }: { expected: Expected; projectLocked?: boolean }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [customerInput, setCustomerInput] = useState(expected.customer_name);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -43,11 +47,12 @@ export function EditExpectedOutForm({ expected }: { expected: Expected }) {
         expected_quantity: expectedQuantity,
         customer_name: fd.get("customer_name"),
         project_name: fd.get("project_name") || null,
+        project_id: fd.get("project_id") || null,
         note: fd.get("note") || null,
       })
       .eq("id", expected.id);
 
-    if (updateError) { setError(updateError.message); setLoading(false); return; }
+    if (updateError) { setError(friendlyDbError(updateError)); setLoading(false); return; }
 
     router.push("/stock-out/expected");
     router.refresh();
@@ -75,8 +80,20 @@ export function EditExpectedOutForm({ expected }: { expected: Expected }) {
         defaultValue={expected.expected_quantity}
       />
 
-      <CustomerCombobox label="ชื่อลูกค้า" name="customer_name" defaultValue={expected.customer_name} required />
-      <Input label="ชื่อโปรเจค" name="project_name" defaultValue={expected.project_name ?? ""} placeholder="ชื่อโครงการ (ถ้ามี)" />
+      <CustomerCombobox
+        label="ชื่อลูกค้า"
+        name="customer_name"
+        defaultValue={expected.customer_name}
+        required
+        onValueChange={setCustomerInput}
+      />
+      <ProjectField
+        customerName={customerInput}
+        defaultProjectId={expected.project_id ?? ""}
+        defaultProjectName={expected.project_name ?? ""}
+        lockLink={projectLocked}
+        lockReason={projectLocked ? "รายการนี้ขายออกหรืออยู่ในรอบส่งแล้ว จึงเปลี่ยนการเชื่อมโปรเจกต์ไม่ได้" : undefined}
+      />
 
       <div className="flex flex-col gap-1.5">
         <label className="text-sm font-medium text-gray-700">หมายเหตุ</label>
@@ -91,7 +108,7 @@ export function EditExpectedOutForm({ expected }: { expected: Expected }) {
 
       {error && <p className="text-sm text-red-500">{error}</p>}
 
-      <div className="fixed bottom-16 left-0 right-0 p-4 bg-white border-t border-gray-200 md:relative md:bottom-auto md:left-auto md:right-auto md:bg-transparent md:border-0 md:p-0">
+      <div className="fixed bottom-above-nav left-0 right-0 p-4 bg-white border-t border-gray-200 md:relative md:bottom-auto md:left-auto md:right-auto md:bg-transparent md:border-0 md:p-0">
         <Button type="submit" fullWidth loading={loading}>บันทึก</Button>
       </div>
     </form>

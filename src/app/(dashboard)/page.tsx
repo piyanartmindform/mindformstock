@@ -76,10 +76,11 @@ export default async function DashboardPage() {
           </Card>
         </Link>
         <Link href="/stock-out/new">
-          <Card className="bg-brand text-white border-0 h-full flex flex-col justify-center active:scale-95 transition-transform">
+          {/* not <Card>: its bg-white won over bg-brand in the compiled CSS and left white text on white */}
+          <div className="rounded-2xl bg-brand p-4 text-white shadow-sm h-full flex flex-col justify-center active:scale-95 transition-transform">
             <p className="text-sm text-white/80">บันทึกขาย</p>
             <p className="text-2xl font-bold mt-1">+ ขายออก</p>
-          </Card>
+          </div>
         </Link>
       </div>
 

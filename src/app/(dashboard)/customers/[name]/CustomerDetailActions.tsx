@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import { friendlyDbError } from "@/lib/projects";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 
@@ -47,10 +48,10 @@ export function CustomerDetailActions({ customerName, warrantyCount, stockOutCou
     setError("");
     const supabase = createClient();
 
+    // 1) details other than the name (safe on their own)
     const { data: updated, error: updateError } = await supabase
       .from("customers_mf")
       .update({
-        name: trimmedName,
         customer_type: editCustomerType,
         contact_person: editContactPerson.trim() || null,
         phone: editPhone.trim() || null,
@@ -64,7 +65,7 @@ export function CustomerDetailActions({ customerName, warrantyCount, stockOutCou
 
     if (updateError) {
       setSaving(false);
-      setError(updateError.code === "23505" ? "ชื่อลูกค้านี้มีอยู่แล้ว" : updateError.message);
+      setError(updateError.message);
       return;
     }
     if (!updated) {
@@ -74,16 +75,20 @@ export function CustomerDetailActions({ customerName, warrantyCount, stockOutCou
       return;
     }
 
-    // ชื่อลูกค้าถูกเก็บเป็น text ซ้ำในหลายตาราง (รายการที่รอส่งออก รายการขาย ประกัน รอบส่ง)
-    // ต้องอัปเดตให้ตรงกันในครั้งเดียว ไม่งั้นประวัติเดิมจะเชื่อมกับลูกค้าคนนี้ไม่ได้อีก
+    // 2) the name is copied as text into several tables (รายการรอส่ง ขายออก ประกัน รอบส่ง).
+    //    rename_customer changes the customer and every copy in ONE transaction: all or nothing.
     if (trimmedName !== customerName) {
-      const { error: renameError } = await supabase.rpc("rename_customer_references", {
-        p_old: customerName,
-        p_new: trimmedName,
+      const { error: renameError } = await supabase.rpc("rename_customer", {
+        p_customer_id: customer.id,
+        p_new_name: trimmedName,
       });
       if (renameError) {
         setSaving(false);
-        setError(`บันทึกข้อมูลลูกค้าแล้ว แต่เปลี่ยนชื่อในรายการอื่นไม่สำเร็จ: ${renameError.message}`);
+        setError(
+          renameError.code === "23505"
+            ? "ชื่อลูกค้านี้มีอยู่แล้ว — ข้อมูลอื่นบันทึกแล้ว ชื่อเดิมยังใช้อยู่ทุกรายการ"
+            : `บันทึกข้อมูลอื่นแล้ว แต่เปลี่ยนชื่อไม่สำเร็จ (ชื่อเดิมยังใช้อยู่ทุกรายการ ไม่มีรายการไหนเปลี่ยนครึ่งทาง): ${friendlyDbError(renameError)}`
+        );
         return;
       }
     }
@@ -98,7 +103,16 @@ export function CustomerDetailActions({ customerName, warrantyCount, stockOutCou
     if (!confirm(`ลบ "${customerName}" ออกจากรายชื่อ?`)) return;
     setDeleting(true);
     const supabase = createClient();
-    await supabase.from("customers_mf").delete().eq("id", customer.id);
+    const { error: deleteError } = await supabase.from("customers_mf").delete().eq("id", customer.id);
+    if (deleteError) {
+      setDeleting(false);
+      setError(
+        deleteError.code === "23503"
+          ? "ลบลูกค้านี้ไม่ได้ เพราะมีโปรเจกต์อ้างอิงอยู่ — เปลี่ยนสถานะโปรเจกต์เป็น \"ยกเลิก\" แทนการลบ"
+          : `ลบไม่สำเร็จ: ${deleteError.message}`
+      );
+      return;
+    }
     router.push("/customers");
     router.refresh();
   }
@@ -143,6 +157,10 @@ export function CustomerDetailActions({ customerName, warrantyCount, stockOutCou
           </div>
         )}
       </div>
+
+      {!editing && error && (
+        <p role="alert" className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>
+      )}
 
       {customer && !editing && (customer.contact_person || customer.phone || customer.address || customer.tax_id) && (
         <Card className="py-3 mt-3 space-y-1">

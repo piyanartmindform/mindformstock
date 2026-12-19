@@ -156,7 +156,7 @@ export function EditStockInForm({ item, linkedCodes }: { item: any; linkedCodes:
 
       {error && <p className="text-sm text-red-500">{error}</p>}
 
-      <div className="fixed bottom-16 left-0 right-0 p-4 bg-white border-t border-gray-200 md:relative md:bottom-auto md:left-auto md:right-auto md:bg-transparent md:border-0 md:p-0">
+      <div className="fixed bottom-above-nav left-0 right-0 p-4 bg-white border-t border-gray-200 md:relative md:bottom-auto md:left-auto md:right-auto md:bg-transparent md:border-0 md:p-0">
         <Button type="submit" fullWidth loading={loading}>
           บันทึกการแก้ไข
         </Button>

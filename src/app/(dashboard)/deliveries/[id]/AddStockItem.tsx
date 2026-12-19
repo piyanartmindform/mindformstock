@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { friendlyDbError } from "@/lib/projects";
 
 export interface AvailableItem {
   expectedId: string;
@@ -44,7 +45,7 @@ export function AddStockItem({ deliveryId, available }: { deliveryId: string; av
       item_note: note.trim() || null,
     });
     setBusy(false);
-    if (err) { setError(err.message); return; }
+    if (err) { setError(friendlyDbError(err)); return; }
     setQty("1");
     setNote("");
     setOpen(false);

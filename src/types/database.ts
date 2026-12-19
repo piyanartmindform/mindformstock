@@ -87,3 +87,18 @@ export interface DashboardStats {
   todayStockIn: number;
   todayStockOut: number;
 }
+
+export interface Project {
+  id: string;
+  project_code: string;
+  customer_id: string;
+  name: string;
+  status: "preparing" | "in_progress" | "delivered" | "closed" | "cancelled";
+  start_date: string | null;
+  target_delivery_date: string | null;
+  responsible_user_id: string | null;
+  notes: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}

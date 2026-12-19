@@ -12,7 +12,9 @@ async function getQRCodes() {
   for (let from = 0; ; from += pageSize) {
     const { data } = await supabase
       .from("qr_codes_mf")
-      .select("*, products_mf(name, model)")
+      .select(
+        "*, products_mf(name, model), sale_link:stock_out_mf!qr_codes_mf_stock_out_id_fkey(project_id), expected_link:stock_out_expected_mf!qr_codes_mf_stock_out_expected_id_fkey(project_id)"
+      )
       .eq("status", "registered")
       .order("registered_at", { ascending: false })
       .range(from, from + pageSize - 1);

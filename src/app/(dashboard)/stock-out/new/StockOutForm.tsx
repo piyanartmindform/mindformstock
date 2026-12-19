@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/Button";
 import { CustomerCombobox } from "@/components/ui/CustomerCombobox";
 import { QrCodeListInput } from "@/components/ui/QrCodeListInput";
 import { ProductPicker } from "@/components/ui/ProductPicker";
+import { ProjectField } from "@/components/ui/ProjectField";
+import { friendlyDbError } from "@/lib/projects";
 
 interface Product {
   id: string;
@@ -28,6 +30,7 @@ interface Expected {
   sold_quantity: number;
   customer_name: string;
   project_name: string | null;
+  project_id?: string | null;
   status: "open" | "closed";
 }
 
@@ -35,10 +38,16 @@ export function StockOutForm({
   products,
   defaultProductId,
   expected,
+  defaultCustomer = "",
+  defaultProjectId = "",
+  defaultProjectName = "",
 }: {
   products: Product[];
   defaultProductId?: string;
   expected?: Expected | null;
+  defaultCustomer?: string;
+  defaultProjectId?: string;
+  defaultProjectName?: string;
 }) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
@@ -49,6 +58,7 @@ export function StockOutForm({
   const [quantityInput, setQuantityInput] = useState("");
   const [forceQuantityMode, setForceQuantityMode] = useState(false);
   const [savedCount, setSavedCount] = useState<number | null>(null);
+  const [customerInput, setCustomerInput] = useState(defaultCustomer);
 
   const selectedProduct = products.find((p) => p.id === selectedProductId);
   const isSerialized = !forceQuantityMode;
@@ -91,6 +101,8 @@ export function StockOutForm({
     const soldDate = fd.get("sold_date") as string;
     const customerName = expected ? expected.customer_name : (fd.get("customer_name") as string);
     const projectName = expected ? expected.project_name : ((fd.get("project_name") as string) || null);
+    // expected -> actual keeps the expected row's project; direct stock-out uses the optional picker
+    const projectId = expected ? expected.project_id ?? null : ((fd.get("project_id") as string) || null);
 
     if (quantity > (selectedProduct?.current_stock ?? 0)) {
       setError(`สต็อกไม่พอ (มี ${selectedProduct?.current_stock} ${selectedProduct?.unit})`);
@@ -110,6 +122,7 @@ export function StockOutForm({
         sold_date: soldDate,
         customer_name: customerName,
         project_name: projectName,
+        project_id: projectId,
         price: fd.get("price") ? Number(fd.get("price")) : null,
         notes: fd.get("notes") || null,
         created_by: user?.id ?? null,
@@ -118,7 +131,7 @@ export function StockOutForm({
       .select()
       .single();
 
-    if (outError) { setError(outError.message); setLoading(false); return; }
+    if (outError) { setError(friendlyDbError(outError)); setLoading(false); return; }
 
     if (isSerialized) {
       // กล่องที่สแกนออกตอนนี้ตัดสต็อกเท่านั้น ไม่ผูกประกัน — ประกันจะลงทะเบียนแยกด้วย QR ใหม่
@@ -291,8 +304,18 @@ export function StockOutForm({
 
       {!expected && (
         <>
-          <CustomerCombobox label="ชื่อลูกค้า" name="customer_name" required />
-          <Input label="ชื่อโปรเจค" name="project_name" placeholder="ชื่อโครงการ (ถ้ามี)" />
+          <CustomerCombobox
+            label="ชื่อลูกค้า"
+            name="customer_name"
+            required
+            defaultValue={defaultCustomer}
+            onValueChange={setCustomerInput}
+          />
+          <ProjectField
+            customerName={customerInput}
+            defaultProjectId={defaultProjectId}
+            defaultProjectName={defaultProjectName}
+          />
         </>
       )}
 
@@ -310,7 +333,7 @@ export function StockOutForm({
 
       {error && <p className="text-sm text-red-500">{error}</p>}
 
-      <div className="fixed bottom-16 left-0 right-0 p-3 bg-white border-t border-gray-200 md:relative md:bottom-auto md:left-auto md:right-auto md:bg-transparent md:border-0 md:p-0">
+      <div className="fixed bottom-above-nav left-0 right-0 p-3 bg-white border-t border-gray-200 md:relative md:bottom-auto md:left-auto md:right-auto md:bg-transparent md:border-0 md:p-0">
         <Button type="submit" fullWidth loading={loading}>
           บันทึกขายออก
         </Button>

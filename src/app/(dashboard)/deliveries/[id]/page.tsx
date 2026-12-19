@@ -25,7 +25,7 @@ export default async function DeliveryDetailPage({ params }: { params: { id: str
     getCurrentUserRole(),
     supabase
       .from("deliveries_mf")
-      .select(`*, delivery_items_mf(${ITEM_SELECT})`)
+      .select(`*, delivery_items_mf(${ITEM_SELECT}), project:projects_mf!deliveries_mf_project_id_fkey(id, project_code)`)
       .eq("id", params.id)
       .single(),
   ]);
@@ -64,6 +64,8 @@ export default async function DeliveryDetailPage({ params }: { params: { id: str
       .select("id, product_id, expected_quantity, status, project_name, products_mf(name, model, unit)")
       .eq("customer_name", delivery.customer_name)
       .order("created_at", { ascending: true });
+    // only items of the same project; an unlinked round only takes unlinked items (DB enforces too)
+    q = delivery.project_id ? q.eq("project_id", delivery.project_id) : q.is("project_id", null);
     const { data: candidates } = await q;
     const inThisRound = new Set(expectedIds);
     const candidateIds = (candidates ?? []).map((c: any) => c.id).filter((id: string) => !inThisRound.has(id));
@@ -222,7 +224,14 @@ export default async function DeliveryDetailPage({ params }: { params: { id: str
       )}
 
       <Card className="space-y-1 text-sm">
-        <p><span className="text-gray-500">โปรเจค:</span> {delivery.project_name || "-"}</p>
+        <p>
+          <span className="text-gray-500">โปรเจค:</span> {delivery.project_name || "-"}
+          {delivery.project && (
+            <Link href={`/projects/${delivery.project.id}`} className="ml-2 font-mono text-xs text-brand">
+              {delivery.project.project_code}
+            </Link>
+          )}
+        </p>
         {delivery.po_number && <p><span className="text-gray-500">เลขที่ PO อ้างอิง:</span> {delivery.po_number}</p>}
         <p><span className="text-gray-500">วันนัดส่ง:</span> {delivery.scheduled_date ? formatDate(delivery.scheduled_date) : "-"}</p>
         <p><span className="text-gray-500">ที่อยู่ส่ง:</span> {delivery.delivery_address || "-"}</p>
@@ -273,6 +282,7 @@ export default async function DeliveryDetailPage({ params }: { params: { id: str
             receiver_phone: delivery.receiver_phone ?? "",
             po_number: delivery.po_number ?? "",
             project_name: delivery.project_name ?? "",
+            project_linked: Boolean(delivery.project_id),
             note: delivery.note ?? "",
           }}
         />

@@ -7,6 +7,7 @@ import { resizeImage } from "@/lib/resizeImage";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { PhotoPicker } from "@/components/ui/PhotoPicker";
+import { friendlyDbError } from "@/lib/projects";
 
 interface Item {
   id: string;
@@ -39,11 +40,13 @@ const smallInput = "h-12 w-full rounded-xl border border-gray-300 bg-white px-3 
 export function NewDeliveryForm({
   customer,
   project,
+  projectId = null,
   items,
   defaultAddress,
 }: {
   customer: string;
   project: string | null;
+  projectId?: string | null;
   items: Item[];
   defaultAddress: string;
 }) {
@@ -83,6 +86,7 @@ export function NewDeliveryForm({
       .insert({
         customer_name: customer,
         project_name: project,
+        project_id: projectId,
         scheduled_date: fd.get("scheduled_date") || null,
         delivery_address: fd.get("delivery_address") || null,
         receiver_name: fd.get("receiver_name") || null,
@@ -93,7 +97,7 @@ export function NewDeliveryForm({
       })
       .select("id")
       .single();
-    if (insertError || !delivery) { setError(insertError?.message ?? "บันทึกไม่สำเร็จ"); setLoading(false); return; }
+    if (insertError || !delivery) { setError(insertError ? friendlyDbError(insertError) : "บันทึกไม่สำเร็จ"); setLoading(false); return; }
 
     const rows: { row: Record<string, unknown>; files: File[] }[] = [
       ...stockChosen.map((c) => ({
@@ -128,7 +132,7 @@ export function NewDeliveryForm({
         .single();
       if (itemError || !item) {
         await supabase.from("deliveries_mf").delete().eq("id", delivery.id);
-        setError(itemError?.message ?? "บันทึกรายการไม่สำเร็จ");
+        setError(itemError ? friendlyDbError(itemError) : "บันทึกรายการไม่สำเร็จ");
         setLoading(false);
         return;
       }
@@ -290,7 +294,7 @@ export function NewDeliveryForm({
 
       {error && <p className="text-sm text-red-500">{error}</p>}
 
-      <div className="fixed bottom-16 left-0 right-0 p-4 bg-white border-t border-gray-200 md:relative md:bottom-auto md:left-auto md:right-auto md:bg-transparent md:border-0 md:p-0">
+      <div className="fixed bottom-above-nav left-0 right-0 p-4 bg-white border-t border-gray-200 md:relative md:bottom-auto md:left-auto md:right-auto md:bg-transparent md:border-0 md:p-0">
         <Button type="submit" fullWidth loading={loading}>สร้างรอบส่ง</Button>
       </div>
     </form>

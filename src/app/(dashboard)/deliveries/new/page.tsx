@@ -7,22 +7,38 @@ import { NewDeliveryForm } from "./NewDeliveryForm";
 export default async function NewDeliveryPage({
   searchParams,
 }: {
-  searchParams: { customer?: string; project?: string };
+  searchParams: { customer?: string; project?: string; projectId?: string };
 }) {
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect("/deliveries");
 
-  const customer = searchParams.customer;
-  if (!customer) redirect("/stock-out/expected");
-  const project = searchParams.project || null;
-
   const supabase = createClient();
+
+  // Linked project (UUID) takes priority; its customer is authoritative.
+  let linked: { id: string; code: string; name: string; customer: string } | null = null;
+  if (searchParams.projectId) {
+    const { data } = await supabase
+      .from("projects_mf")
+      .select("id, project_code, name, customers_mf(name)")
+      .eq("id", searchParams.projectId)
+      .maybeSingle();
+    const c = (data as any)?.customers_mf?.name as string | undefined;
+    if (data && c) linked = { id: data.id as string, code: data.project_code as string, name: data.name as string, customer: c };
+  }
+
+  const customer = linked?.customer ?? searchParams.customer;
+  if (!customer) redirect("/stock-out/expected");
+  const project = linked ? linked.name : searchParams.project || null;
+
   let itemsQuery = supabase
     .from("stock_out_expected_mf")
     .select("id, product_id, expected_quantity, status, products_mf(name, model, unit, image_urls)")
     .eq("customer_name", customer)
     .order("created_at", { ascending: true });
-  itemsQuery = project ? itemsQuery.eq("project_name", project) : itemsQuery.is("project_name", null);
+  // linked: by project UUID; legacy: by name, only among rows that are not linked to a project
+  itemsQuery = linked
+    ? itemsQuery.eq("project_id", linked.id)
+    : (project ? itemsQuery.eq("project_name", project) : itemsQuery.is("project_name", null)).is("project_id", null);
 
   const [{ data: items }, { data: customerInfo }] = await Promise.all([
     itemsQuery,
@@ -34,7 +50,9 @@ export default async function NewDeliveryPage({
     .select("id, doc_no, status")
     .eq("customer_name", customer)
     .order("created_at", { ascending: false });
-  roundsQuery = project ? roundsQuery.eq("project_name", project) : roundsQuery.is("project_name", null);
+  roundsQuery = linked
+    ? roundsQuery.eq("project_id", linked.id)
+    : (project ? roundsQuery.eq("project_name", project) : roundsQuery.is("project_name", null)).is("project_id", null);
   const { data: existingRounds } = await roundsQuery;
 
   const expectedIds = (items ?? []).map((i: any) => i.id);
@@ -70,6 +88,7 @@ export default async function NewDeliveryPage({
         <h1 className="text-xl font-bold text-gray-900">สร้างรอบส่ง</h1>
         <p className="text-sm text-gray-500 mt-1">
           {customer}{project ? ` · ${project}` : ""}
+          {linked && <span className="ml-2 font-mono text-xs text-brand">{linked.code}</span>}
         </p>
       </div>
       {(existingRounds ?? []).length > 0 && (
@@ -95,6 +114,7 @@ export default async function NewDeliveryPage({
       <NewDeliveryForm
         customer={customer}
         project={project}
+        projectId={linked?.id ?? null}
         items={available}
         defaultAddress={customerInfo?.address ?? ""}
       />

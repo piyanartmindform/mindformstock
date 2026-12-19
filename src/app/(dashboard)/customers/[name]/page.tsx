@@ -5,6 +5,8 @@ import Link from "next/link";
 import { formatDate, isWarrantyActive } from "@/lib/utils";
 import { CustomerDetailActions } from "./CustomerDetailActions";
 import { BranchManager } from "./BranchManager";
+import { getCurrentUserRole } from "@/lib/auth";
+import { PROJECT_STATUS_BADGE, PROJECT_STATUS_LABEL, formatProjectDate, type ProjectStatus } from "@/lib/projects";
 
 export default async function CustomerDetailPage({ params }: { params: { name: string } }) {
   const customerName = decodeURIComponent(params.name);
@@ -36,6 +38,16 @@ export default async function CustomerDetailPage({ params }: { params: { name: s
   const branches = customer
     ? (await supabase.from("customer_branches_mf").select("id, name").eq("customer_id", customer.id).order("name")).data ?? []
     : [];
+  const projects = customer
+    ? (
+        await supabase
+          .from("projects_mf")
+          .select("id, project_code, name, status, target_delivery_date")
+          .eq("customer_id", customer.id)
+          .order("created_at", { ascending: false })
+      ).data ?? []
+    : [];
+  const isAdmin = (await getCurrentUserRole()) === "admin";
 
   return (
     <div className="p-4 space-y-5 max-w-2xl mx-auto w-full">
@@ -47,6 +59,41 @@ export default async function CustomerDetailPage({ params }: { params: { name: s
       />
 
       {customer && <BranchManager customerId={customer.id} initialBranches={branches} />}
+
+      {customer && (
+        <div>
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="font-semibold text-gray-900">โปรเจกต์ ({projects.length})</h2>
+            {isAdmin && (
+              <Link href={`/projects/new?customer=${customer.id}`} className="text-sm font-medium text-brand">
+                + สร้างโปรเจกต์
+              </Link>
+            )}
+          </div>
+          {projects.length === 0 ? (
+            <p className="text-sm text-gray-500">ยังไม่มีโปรเจกต์ของลูกค้านี้</p>
+          ) : (
+            <div className="space-y-2">
+              {projects.map((p: any) => (
+                <Link key={p.id} href={`/projects/${p.id}`} className="block">
+                  <Card className="py-3 active:bg-gray-50">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-mono text-xs text-gray-500">{p.project_code}</p>
+                        <p className="font-medium text-gray-900 text-sm">{p.name}</p>
+                        <p className="text-xs text-gray-500">กำหนดส่ง {formatProjectDate(p.target_delivery_date)}</p>
+                      </div>
+                      <Badge variant={PROJECT_STATUS_BADGE[p.status as ProjectStatus]}>
+                        {PROJECT_STATUS_LABEL[p.status as ProjectStatus]}
+                      </Badge>
+                    </div>
+                  </Card>
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Warranties */}
       {warranties.length > 0 && (

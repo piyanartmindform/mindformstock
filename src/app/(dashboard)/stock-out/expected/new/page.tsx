@@ -16,12 +16,31 @@ async function getProducts() {
 export default async function NewExpectedOutPage({
   searchParams,
 }: {
-  searchParams: { customer?: string; project?: string };
+  searchParams: { customer?: string; project?: string; projectId?: string };
 }) {
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect("/stock-out/expected");
 
   const products = await getProducts();
+
+  // From a project page shortcut (?projectId=<uuid>): prefill that project's customer + project.
+  let defaultCustomer = searchParams.customer ?? "";
+  let defaultProject = searchParams.project ?? "";
+  let defaultProjectId = "";
+  if (searchParams.projectId) {
+    const supabase = createClient();
+    const { data } = await supabase
+      .from("projects_mf")
+      .select("id, name, customers_mf(name)")
+      .eq("id", searchParams.projectId)
+      .maybeSingle();
+    const customer = (data as any)?.customers_mf?.name as string | undefined;
+    if (data && customer) {
+      defaultCustomer = customer;
+      defaultProject = data.name as string;
+      defaultProjectId = data.id as string;
+    }
+  }
   return (
     <div className="p-4 max-w-lg mx-auto w-full">
       <div className="pt-2 mb-6">
@@ -31,8 +50,9 @@ export default async function NewExpectedOutPage({
       </div>
       <NewExpectedOutForm
         products={products}
-        defaultCustomer={searchParams.customer ?? ""}
-        defaultProject={searchParams.project ?? ""}
+        defaultCustomer={defaultCustomer}
+        defaultProject={defaultProject}
+        defaultProjectId={defaultProjectId}
       />
     </div>
   );
