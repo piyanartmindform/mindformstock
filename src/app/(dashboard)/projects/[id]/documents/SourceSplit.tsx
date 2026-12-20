@@ -85,7 +85,14 @@ export function SourceViewer({ source, active = true }: { source: SourceFile; ac
     setError("");
     const { data, error } = await createClient().storage.from(DOCS_BUCKET).createSignedUrl(source.path, EMBED_URL_SECONDS);
     loading.current = false;
-    if (error || !data) return setError(`แสดงเอกสารไม่สำเร็จ: ${error?.message ?? "ไม่พบไฟล์"}`);
+    if (error || !data) {
+      const missing = error ? /not.?found/i.test(error.message) : true; // no error but no link = nothing to sign
+      return setError(
+        missing
+          ? "ไม่พบไฟล์ต้นฉบับในที่เก็บเอกสาร — ข้อมูลที่นำเข้ายังอยู่ครบ แจ้งผู้ดูแลระบบให้ตรวจไฟล์นี้"
+          : "แสดงเอกสารต้นฉบับไม่สำเร็จ (การเชื่อมต่อขัดข้อง) — ไฟล์ยังอยู่ในระบบ ลองอีกครั้ง หรือกด “เปิดในแท็บใหม่”",
+      );
+    }
     setUrl(data.signedUrl);
   }
   useEffect(() => {
@@ -114,8 +121,8 @@ export function SourceViewer({ source, active = true }: { source: SourceFile; ac
             ไฟล์ตาราง ({source.kind.toUpperCase()}) — แสดงตัวอย่างในหน้านี้ไม่ได้ กด &ldquo;เปิดในแท็บใหม่&rdquo; เพื่อดูไฟล์ต้นฉบับ
           </p>
         ) : error ? (
-          <div className="p-4" role="alert">
-            <p className="text-sm text-[#b2433d]">{error}</p>
+          <div className="p-4" role="alert" data-testid="source-error">
+            <p className="text-sm text-[#8e2f2a]">{error}</p>
             <button type="button" onClick={load} className={`${smallBtn} mt-2`}>ลองอีกครั้ง</button>
           </div>
         ) : !url ? (

@@ -3,6 +3,8 @@
 // Writing tests use a fresh project each run.
 import { test, expect, type Page } from "@playwright/test";
 import { ADMIN, STAFF, PASSWORD, login } from "./helpers";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 const CUSTOMER_A = "e2e20000-0000-4000-8000-000000000001";
 const FIX = "tests/fixtures/documents";
@@ -37,6 +39,17 @@ async function upload(page: Page, file: string) {
   await page.locator("#doc-file").setInputFiles(`${FIX}/${file}`);
   await expect(page.getByText("กำลังอัปโหลด…")).toHaveCount(0, { timeout: 20_000 });
 }
+// Owner-level SQL on the LOCAL test database only (the AI switch can't be changed through any API role, by design).
+// Pinned to the local Supabase container of this repo, and only when the tests already point at a local API.
+function localDb(sql: string): string {
+  const host = new URL(api()).hostname;
+  const projectId = readFileSync("supabase/config.jsonc", "utf8").match(/^\s*"project_id":\s*"([^"]+)"/m)?.[1];
+  if (!["127.0.0.1", "localhost"].includes(host) || projectId !== "mindform_stock") throw new Error("localDb: not the local test database");
+  const r = spawnSync("docker", ["exec", "-i", `supabase_db_${projectId}`, "psql", "-q", "-At", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"], { input: sql, encoding: "utf8" });
+  if (r.status !== 0) throw new Error(`localDb failed: ${r.stderr || r.error}`);
+  return r.stdout.trim();
+}
+const dockerAvailable = () => spawnSync("docker", ["version"], { encoding: "utf8" }).status === 0;
 const desktopOnly = () => test.skip(test.info().project.name !== "desktop", "writes data: desktop run only");
 const docItem = (page: Page, name: string) => page.locator(`li[data-doc="${name}"]`);
 const salesValue = async (pid: string) => (await rest<any[]>(`project_values_mf?project_id=eq.${pid}&select=value_before_vat`))[0]?.value_before_vat ?? null;
@@ -276,4 +289,178 @@ test("source review: side by side on desktop, a two-way switch on a phone", asyn
     await tabs.getByRole("tab", { name: /ข้อมูลในระบบ/ }).click();
     await expect(page.getByTestId("review-data")).toBeVisible();
   }
+});
+
+test("PDF: a real 3-page PDF shows next to the reader result and opens in a new tab (desktop, tablet, phone)", async ({ page }) => {
+  desktopOnly();
+  test.setTimeout(150_000);
+  const stamp = Date.now();
+  const pid = await freshProject(`งาน PDF หลายหน้า E2E ${stamp}`);
+  await login(page, ADMIN);
+  await page.goto(`/projects/${pid}?tab=documents`);
+  await page.getByLabel("ประเภทเอกสาร").selectOption("supplier_quote");
+  await upload(page, "supplier-quote-3pages.pdf");
+  await docItem(page, "supplier-quote-3pages.pdf").getByRole("link", { name: "อ่านข้อมูลเพื่อนำเข้า" }).click();
+  await page.getByRole("button", { name: "อ่านข้อมูล (จำลอง)" }).click();
+  await expect(page.getByTestId("ai-result")).toBeVisible();
+
+  // desktop: side by side, the embedded file is the real 3-page PDF
+  const frame = page.getByTestId("source-pdf");
+  await expect(frame).toBeVisible();
+  const src = (await frame.getAttribute("src"))!;
+  const res = await page.request.get(src.split("#")[0]);
+  expect(res.status()).toBe(200);
+  expect(res.headers()["content-type"]).toContain("application/pdf");
+  const body = (await res.body()).toString("latin1");
+  expect(body.startsWith("%PDF-")).toBe(true);
+  expect(body).toContain("/Count 3");
+  await expect(page.getByRole("tablist", { name: "สลับมุมมอง" })).toBeHidden();
+
+  // "open in a new tab": a short signed link to the same file
+  // (headless Chromium downloads a PDF instead of showing it, so check the request the new tab makes)
+  const signed = page.context().waitForEvent("request", (r) => /\/storage\/v1\/object\/sign\/project-docs\//.test(r.url()) && r.method() === "GET");
+  const [popup] = await Promise.all([page.waitForEvent("popup"), page.getByTestId("source-pane").getByRole("button", { name: /เปิด .* ในแท็บใหม่/ }).click()]);
+  const req = await signed;
+  expect(req.frame().page()).toBe(popup); // opened in the new tab, not in the review page
+  const opened = await page.request.get(req.url());
+  expect(opened.headers()["content-type"]).toContain("application/pdf");
+  expect((await opened.body()).toString("latin1")).toContain("/Count 3");
+  await popup.close();
+
+  // tablet portrait and phone: a two-way switch, the PDF is still the same file
+  for (const size of [{ width: 768, height: 1024 }, { width: 375, height: 812 }]) {
+    await page.setViewportSize(size);
+    const tabs = page.getByRole("tablist", { name: "สลับมุมมอง" });
+    await expect(tabs).toBeVisible();
+    await expect(page.getByTestId("source-pane")).toBeHidden();
+    await tabs.getByRole("tab", { name: "เอกสารต้นฉบับ" }).click();
+    await expect(frame).toBeVisible();
+    await expect(page.getByText("บนมือถือบางรุ่นจะเห็นเฉพาะหน้าแรก")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${size.width}px`).toBeLessThanOrEqual(1);
+    await tabs.getByRole("tab", { name: "ตรวจข้อมูล" }).click();
+    await expect(page.getByTestId("ai-result")).toBeVisible();
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+});
+
+test("flow: documents -> check with the original -> quotation -> back; no button without a source file", async ({ page }) => {
+  desktopOnly();
+  await login(page, ADMIN);
+  const [x] = await rest<any[]>("document_extractions_mf?status=eq.applied&quotation_id=not.is.null&method=eq.ai&select=quotation_id,document:project_documents_mf(id,project_id,file_name)&order=created_at.desc&limit=1");
+  test.skip(!x, "needs the PDF -> sales draft from the reader test");
+  const { id: docId, project_id: pid, file_name } = x.document;
+
+  await page.goto(`/projects/${pid}?tab=documents`);
+  await docItem(page, file_name).getByRole("link", { name: "ตรวจกับต้นฉบับ" }).click();
+  await expect(page.getByRole("heading", { name: "ตรวจกับเอกสารต้นฉบับ" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "← กลับไปที่เอกสารของโปรเจกต์" })).toBeVisible();
+  await page.locator('[data-imported="sales"]').getByRole("link", { name: "เปิดรายละเอียด" }).click();
+  await expect(page).toHaveURL(new RegExp(`/quotes/${x.quotation_id}$`));
+
+  // the quotation page offers the same check for its source file, and the review returns to the quotation
+  await page.getByRole("link", { name: `ตรวจ ${file_name} กับข้อมูลที่นำเข้า` }).click();
+  await expect(page).toHaveURL(new RegExp(`/documents/${docId}/review\\?from=quote:${x.quotation_id}$`));
+  await page.getByRole("link", { name: "← กลับไปที่ใบเสนอราคา" }).click();
+  await expect(page).toHaveURL(new RegExp(`/quotes/${x.quotation_id}$`));
+  await page.getByRole("link", { name: "เอกสารทั้งหมด" }).click();
+  await expect(page).toHaveURL(new RegExp(`/projects/${pid}\\?tab=documents$`));
+
+  // a quotation with no linked or imported file has no "check with the original" button
+  const quotes = await rest<any[]>("quotations_mf?select=id,project_id,project_documents_mf(id),document_extractions_mf(id)&order=created_at.desc&limit=50");
+  const bare = quotes.find((q) => q.project_documents_mf.length === 0 && q.document_extractions_mf.length === 0);
+  test.skip(!bare, "needs a quotation without files");
+  await page.goto(`/projects/${bare.project_id}/quotes/${bare.id}`);
+  await expect(page.getByText("ยังไม่มีไฟล์ — อัปโหลดในแท็บ")).toBeVisible();
+  await expect(page.getByRole("link", { name: /กับข้อมูลที่นำเข้า$/ })).toHaveCount(0);
+});
+
+test("AI OFF: app = mock but database = off -> no read button, API 403, nothing stored (local test DB)", async ({ page }) => {
+  desktopOnly();
+  test.skip(!dockerAvailable(), "needs the local Supabase container (docker)");
+  test.setTimeout(120_000);
+  const pid = await freshProject(`งาน AI OFF E2E ${Date.now()}`);
+  await login(page, ADMIN);
+  await page.goto(`/projects/${pid}?tab=documents`);
+  await upload(page, "supplier-quote-3pages.pdf");
+  const [doc] = await rest<any[]>(`project_documents_mf?project_id=eq.${pid}&select=id`);
+  expect(localDb("select environment || '/' || ai_extract_mode from public.runtime_settings_mf")).toBe("test/mock");
+
+  // no API role can switch it, not even the service role
+  const flip = await fetch(`${api()}/rest/v1/runtime_settings_mf?id=eq.true`, {
+    method: "PATCH",
+    headers: { ...service(), "Content-Type": "application/json" },
+    body: JSON.stringify({ ai_extract_mode: "off" }),
+  });
+  expect(flip.status).toBeGreaterThanOrEqual(400);
+
+  localDb("update public.runtime_settings_mf set ai_extract_mode = 'off', updated_at = now();");
+  try {
+    await page.goto(`/projects/${pid}?tab=documents`);
+    const item = docItem(page, "supplier-quote-3pages.pdf");
+    await expect(item.getByRole("link", { name: "อ่านข้อมูลเพื่อนำเข้า" })).toHaveCount(0);
+    await expect(item.getByText("ยังไม่เปิดใช้ (รออนุมัติ)")).toBeVisible();
+    await page.goto(`/projects/${pid}/documents/${doc.id}/import`);
+    await expect(page).toHaveURL(new RegExp(`/projects/${pid}\\?tab=documents$`));
+
+    // the app's own route (signed-in admin, app in mock mode) is refused by the database switch
+    const res = await page.request.post("/api/documents/extract", { data: { document_id: doc.id, request_id: crypto.randomUUID() } });
+    expect(res.status()).toBe(403);
+    expect((await res.json()).error).toContain("ปิดการอ่านเอกสารอัตโนมัติ");
+
+    // calling the database directly as the admin: refused too
+    const admin = await signIn(ADMIN);
+    const rpc = await fetch(`${api()}/rest/v1/rpc/save_ai_extraction`, {
+      method: "POST",
+      headers: { ...admin, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_document_id: doc.id, p_model: "mock", p_result: { mock: true, header: {}, items: [{ description: "x", quantity: "1", unit_price: "1" }] }, p_request_id: crypto.randomUUID() }),
+    });
+    expect(rpc.status).toBeGreaterThanOrEqual(400);
+    expect(JSON.stringify(await rpc.json())).toContain("ปิดอยู่ในระบบนี้");
+    expect(await rest<any[]>(`document_extractions_mf?document_id=eq.${doc.id}&select=id`)).toHaveLength(0);
+  } finally {
+    localDb("update public.runtime_settings_mf set ai_extract_mode = 'mock', updated_at = now();");
+  }
+});
+
+test("source review: a failed load is not shown as 'no data', and can be retried", async ({ page }) => {
+  desktopOnly();
+  test.skip(!dockerAvailable(), "needs the local Supabase container (docker)");
+  await login(page, ADMIN);
+  const [sq] = await rest<any[]>("supplier_quotes_mf?select=id,project_id,document_id,document:project_documents_mf!supplier_quotes_mf_document_id_fkey!inner(file_kind)&document.file_kind=in.(pdf,image)&order=created_at.desc&limit=1");
+  test.skip(!sq, "needs a supplier price read from a PDF/photo");
+  const url = `/projects/${sq.project_id}/documents/${sq.document_id}/review`;
+
+  // data could not be read (simulated on the local DB) -> an error with retry, never "no data"
+  localDb("revoke select on public.supplier_quotes_mf from authenticated;");
+  try {
+    await page.goto(url);
+    await expect(page.getByTestId("review-load-error")).toContainText("โหลดข้อมูลที่นำเข้าจากเอกสารนี้ไม่สำเร็จ");
+    await expect(page.getByTestId("review-load-error")).toContainText("ข้อมูลยังอยู่ในระบบ");
+    await expect(page.getByTestId("review-empty")).toHaveCount(0);
+  } finally {
+    localDb("grant select on public.supplier_quotes_mf to authenticated;");
+  }
+  await page.getByRole("button", { name: "โหลดใหม่" }).click();
+  await expect(page.getByTestId("review-load-error")).toHaveCount(0);
+  await expect(page.locator('[data-imported="supplier"]').first()).toBeVisible();
+
+  // the original file can't be fetched -> plain Thai message + retry; "missing" and "connection" are told apart
+  let mode: "missing" | "down" | "ok" = "missing";
+  await page.route("**/storage/v1/object/sign/**", (r) =>
+    mode === "missing"
+      ? r.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ statusCode: "404", error: "not_found", message: "Object not found" }) })
+      : mode === "down"
+        ? r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ statusCode: "503", error: "unavailable", message: "Service Unavailable" }) })
+        : r.continue(),
+  );
+  const doc = sq.document;
+  await page.reload();
+  await expect(page.getByTestId("source-error")).toContainText("ไม่พบไฟล์ต้นฉบับในที่เก็บเอกสาร — ข้อมูลที่นำเข้ายังอยู่ครบ");
+  mode = "down";
+  await page.getByTestId("source-error").getByRole("button", { name: "ลองอีกครั้ง" }).click();
+  await expect(page.getByTestId("source-error")).toContainText("การเชื่อมต่อขัดข้อง");
+  mode = "ok";
+  await page.getByTestId("source-error").getByRole("button", { name: "ลองอีกครั้ง" }).click();
+  await expect(page.getByTestId("source-error")).toHaveCount(0);
+  await expect(page.getByTestId(doc.file_kind === "pdf" ? "source-pdf" : "source-image")).toBeVisible();
 });

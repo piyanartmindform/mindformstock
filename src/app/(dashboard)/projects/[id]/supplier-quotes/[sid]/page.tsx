@@ -174,7 +174,7 @@ export default async function SupplierQuotePage({
             sub="ไฟล์ที่ใช้นำเข้ารายการ — เก็บแบบส่วนตัว"
             action={
               sq.document ? (
-                <Link href={`/projects/${params.id}/documents/${sq.document.id}/review`} className={linkText}>ตรวจกับต้นฉบับ</Link>
+                <Link href={`/projects/${params.id}/documents/${sq.document.id}/review?from=supplier:${sq.id}`} className={linkText}>ตรวจกับต้นฉบับ</Link>
               ) : (
                 <Link href={`/projects/${params.id}?tab=documents`} className={linkText}>เอกสารทั้งหมด</Link>
               )

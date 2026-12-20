@@ -240,7 +240,16 @@ export default async function QuotationPage({
                     {d.imported && <span className="text-muted"> · ใช้นำเข้ารายการ</span>}
                     {d.archived_at && <span className="text-muted"> · เก็บถาวรแล้ว</span>}
                   </span>
-                  <OpenDocumentButton path={d.storage_path} className={linkText} label={`เปิดไฟล์ ${d.file_name}`} />
+                  <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <Link
+                      href={`/projects/${params.id}/documents/${d.id}/review?from=quote:${q.id}`}
+                      className={linkText}
+                      aria-label={`ตรวจ ${d.file_name} กับข้อมูลที่นำเข้า`}
+                    >
+                      ตรวจกับต้นฉบับ
+                    </Link>
+                    <OpenDocumentButton path={d.storage_path} className={linkText} label={`เปิดไฟล์ ${d.file_name}`} />
+                  </span>
                 </li>
               ))}
             </ul>

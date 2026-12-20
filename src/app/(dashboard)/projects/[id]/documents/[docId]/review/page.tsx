@@ -6,8 +6,9 @@ import { formatDate } from "@/lib/utils";
 import { DOC_TYPE_LABEL, type DocKind, type DocType } from "@/lib/documents";
 import { QUOTATION_STATUS_LABEL, QUOTATION_STATUS_TONE, VAT_MODE_LABEL, formatQty, type QuotationStatus, type VatMode } from "@/lib/quotations";
 import { SUPPLIER_QUOTE_STATUS_LABEL, SUPPLIER_QUOTE_STATUS_TONE, formatMoney, type SupplierQuoteStatus } from "@/lib/supplierQuotes";
-import { PageHeading, Panel, StatusPill, linkText } from "../../../../ui";
+import { PageHeading, Panel, StatusPill, btnSecondary, linkText } from "../../../../ui";
 import { SourceSplit } from "../../SourceSplit";
+import { RetryButton } from "../../RetryButton";
 
 export const dynamic = "force-dynamic";
 
@@ -35,21 +36,41 @@ const TOTAL_NAME: Record<string, string> = { subtotal: "ยอดก่อน VA
 // Check an import against its original: the document on one side, everything imported from it on the other
 // (sales drafts/revisions and supplier prices, void ones included so nothing disappears from the history).
 // Admin only (also enforced by RLS on every table read here).
-export default async function DocumentReviewPage({ params }: { params: { id: string; docId: string } }) {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// where "back" goes: the quotation / supplier price the user came from, else the project's documents
+function backLink(projectId: string, from?: string): { href: string; label: string } {
+  const [kind, id] = (from ?? "").split(":");
+  if (UUID.test(id ?? "") && kind === "quote") return { href: `/projects/${projectId}/quotes/${id}`, label: "← กลับไปที่ใบเสนอราคา" };
+  if (UUID.test(id ?? "") && kind === "supplier") return { href: `/projects/${projectId}/supplier-quotes/${id}`, label: "← กลับไปที่ราคา Supplier" };
+  return { href: `/projects/${projectId}?tab=documents`, label: "← กลับไปที่เอกสารของโปรเจกต์" };
+}
+
+export default async function DocumentReviewPage({ params, searchParams }: { params: { id: string; docId: string }; searchParams: { from?: string } }) {
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect(`/projects/${params.id}`);
-  const back = `/projects/${params.id}?tab=documents`;
+  const back = backLink(params.id, searchParams.from);
 
   const supabase = createClient();
-  const { data: doc } = await supabase
+  const { data: doc, error: docError } = await supabase
     .from("project_documents_mf")
     .select("id, project_id, file_name, file_kind, doc_type, storage_path, quotation_id, project:projects_mf(project_code, name)")
     .eq("id", params.docId)
     .eq("project_id", params.id)
     .maybeSingle<{ id: string; project_id: string; file_name: string; file_kind: DocKind; doc_type: DocType; storage_path: string; quotation_id: string | null; project: { project_code: string; name: string } | null }>();
+  // a failed read is not "this document doesn't exist": say so, keep the way back, offer to retry
+  if (docError) {
+    return (
+      <div className="mx-auto w-full max-w-3xl space-y-5 px-3 pb-10 pt-5 sm:px-5 md:px-8 md:pt-7">
+        <Link href={back.href} className={linkText}>{back.label}</Link>
+        <PageHeading eyebrow="เอกสารของโปรเจกต์" title="ตรวจกับเอกสารต้นฉบับ" />
+        <LoadError what="ข้อมูลเอกสาร" />
+      </div>
+    );
+  }
   if (!doc) notFound();
 
-  const { data: xs } = await supabase
+  const { data: xs, error: xError } = await supabase
     .from("document_extractions_mf")
     .select("id, method, model, warnings, result, quotation_id, supplier_quote_id, created_at")
     .eq("document_id", doc.id)
@@ -57,13 +78,14 @@ export default async function DocumentReviewPage({ params }: { params: { id: str
   const extractions = (xs ?? []) as any[];
   const salesIds = Array.from(new Set([doc.quotation_id, ...extractions.map((x) => x.quotation_id)].filter(Boolean))) as string[];
 
-  const [{ data: sales }, { data: supplier }] = await Promise.all([
+  const [{ data: sales, error: salesError }, { data: supplier, error: supplierError }] = await Promise.all([
     salesIds.length
       ? supabase.from("quotations_mf").select("*, series:quotation_series_mf(name), quotation_items_mf(*)").in("id", salesIds)
-      : Promise.resolve({ data: [] as any[] }),
+      : Promise.resolve({ data: [] as any[], error: null }),
     supabase.from("supplier_quotes_mf").select("*, supplier_quote_items_mf(*)").eq("document_id", doc.id),
   ]);
 
+  const loadFailed = !!(xError || salesError || supplierError);
   const checkOf = (x: any): Imported["check"] =>
     x && {
       method: x.method,
@@ -103,20 +125,30 @@ export default async function DocumentReviewPage({ params }: { params: { id: str
 
   return (
     <div className="mx-auto w-full max-w-[1600px] space-y-5 px-3 pb-10 pt-5 sm:px-5 md:px-8 md:pt-7">
-      <Link href={back} className={linkText}>← กลับไปที่เอกสารของโปรเจกต์</Link>
+      <Link href={back.href} className={linkText}>{back.label}</Link>
       <PageHeading
         eyebrow={<span className="font-mono">{doc.project?.project_code}</span>}
         title="ตรวจกับเอกสารต้นฉบับ"
         sub={`${doc.file_name} · ${DOC_TYPE_LABEL[doc.doc_type]} — ดูต้นฉบับคู่กับข้อมูลที่นำเข้าในระบบ เทียบทีละรายการ`}
       />
-      <SourceSplit source={{ path: doc.storage_path, fileName: doc.file_name, kind: doc.file_kind }} dataLabel={`ข้อมูลในระบบ (${imported.length})`}>
+      <SourceSplit source={{ path: doc.storage_path, fileName: doc.file_name, kind: doc.file_kind }} dataLabel={loadFailed ? "ข้อมูลในระบบ" : `ข้อมูลในระบบ (${imported.length})`}>
         <div className="space-y-4" data-testid="review-data">
-          {imported.length === 0 && (
-            <Panel>
-              <p className="text-sm text-muted">ยังไม่มีข้อมูลที่นำเข้าจากเอกสารนี้</p>
-            </Panel>
+          {loadFailed ? (
+            <LoadError what="ข้อมูลที่นำเข้าจากเอกสารนี้" />
+          ) : (
+            imported.length === 0 && (
+              <Panel>
+                <div data-testid="review-empty">
+                  <p className="font-semibold text-ink">ยังไม่มีข้อมูลที่นำเข้าจากเอกสารนี้</p>
+                  <p className="mt-1 text-sm text-muted">
+                    เอกสารนี้ยังไม่เคยถูกนำเข้าเป็นใบเสนอราคาขายหรือราคา Supplier และยังไม่ได้ผูกกับใบเสนอราคาใด
+                  </p>
+                  <Link href={`/projects/${params.id}?tab=documents`} className={`${linkText} mt-2 inline-block`}>ไปที่รายการเอกสาร</Link>
+                </div>
+              </Panel>
+            )
           )}
-          {imported.map((r) => (
+          {!loadFailed && imported.map((r) => (
             <ImportedPanel key={r.key} r={r} />
           ))}
         </div>
@@ -213,6 +245,19 @@ function Row({ label, value, strong }: { label: string; value: string; strong?: 
     <div className={`flex justify-between gap-4 ${strong ? "border-t border-line pt-1.5 font-bold" : ""}`}>
       <dt className={strong ? "text-ink" : "text-muted"}>{label}</dt>
       <dd className="tabular-nums text-ink">{value}</dd>
+    </div>
+  );
+}
+
+// Shown when a query failed. Says plainly that the data may well exist, so nobody concludes it was lost.
+function LoadError({ what }: { what: string }) {
+  return (
+    <div role="alert" className="rounded-[12px] border border-[#e8a9a3] bg-[#fdebe9] px-4 py-3 text-sm text-[#8e2f2a]" data-testid="review-load-error">
+      <p className="font-semibold">โหลด{what}ไม่สำเร็จ</p>
+      <p className="mt-1">ข้อมูลยังอยู่ในระบบ — หน้านี้แค่ดึงข้อมูลมาแสดงไม่ได้ในตอนนี้ (เช่น การเชื่อมต่อขัดข้อง) ลองโหลดใหม่ ถ้ายังไม่ได้ให้แจ้งผู้ดูแลระบบ</p>
+      <div className="mt-2">
+        <RetryButton className={btnSecondary} />
+      </div>
     </div>
   );
 }
