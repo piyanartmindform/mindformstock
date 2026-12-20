@@ -265,7 +265,7 @@ export function StockOutForm({
           <button
             type="button"
             onClick={() => { setForceQuantityMode(true); setScannedCodes([]); setError(""); }}
-            className="w-full min-h-12 px-4 py-2 rounded-xl border border-sky-300 bg-sky-50 text-sm font-medium text-sky-800 text-left active:bg-sky-100"
+            className="w-full min-h-12 px-4 py-2 rounded-xl border border-sky-300 bg-sky-50 text-sm font-medium text-sky-800 text-left active:bg-sky-100 md:min-h-10"
           >
             สินค้านี้ไม่มีบาร์โค้ดติดสต็อกไว้? <span className="text-red-700">กดที่นี่เพื่อขายแบบนับจำนวนแทน</span>
           </button>
@@ -275,7 +275,7 @@ export function StockOutForm({
           <button
             type="button"
             onClick={() => setForceQuantityMode(false)}
-            className="w-full min-h-12 px-4 py-2 rounded-xl border border-sky-300 bg-sky-50 text-sm font-medium text-sky-800 text-left active:bg-sky-100"
+            className="w-full min-h-12 px-4 py-2 rounded-xl border border-sky-300 bg-sky-50 text-sm font-medium text-sky-800 text-left active:bg-sky-100 md:min-h-10"
           >
             ← กลับไปสแกนบาร์โค้ดที่อยู่ในสต็อกแทน
           </button>
@@ -326,7 +326,7 @@ export function StockOutForm({
         <textarea
           name="notes"
           rows={2}
-          className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
+          className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent md:py-2 md:text-sm"
           placeholder="หมายเหตุ..."
         />
       </div>

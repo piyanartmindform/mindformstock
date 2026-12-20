@@ -113,7 +113,7 @@ export function EditStockOutForm({ item }: { item: any }) {
           name="notes"
           rows={2}
           defaultValue={item.notes ?? ""}
-          className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
+          className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent md:py-2 md:text-sm"
           placeholder="หมายเหตุ..."
         />
       </div>

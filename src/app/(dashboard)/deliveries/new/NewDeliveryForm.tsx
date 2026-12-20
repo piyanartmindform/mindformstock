@@ -34,8 +34,8 @@ interface CustomLine extends StockLine {
 }
 
 const textarea =
-  "w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent";
-const smallInput = "h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-base";
+  "w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent md:py-2 md:text-sm";
+const smallInput = "h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-base md:h-10 md:text-sm";
 
 export function NewDeliveryForm({
   customer,
@@ -187,7 +187,7 @@ export function NewDeliveryForm({
                 value={stock[i.id].qty}
                 onChange={(e) => patchStock(i.id, { qty: e.target.value })}
                 aria-label={`จำนวน ${i.name}`}
-                className="h-12 w-24 rounded-xl border border-gray-300 bg-white px-3 text-base text-right"
+                className="h-12 w-24 rounded-xl border border-gray-300 bg-white px-3 text-base text-right md:h-10 md:text-sm"
               />
             </div>
             <input
@@ -260,7 +260,7 @@ export function NewDeliveryForm({
         <button
           type="button"
           onClick={addCustom}
-          className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50"
+          className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50 md:min-h-10"
         >
           + เพิ่มรายการสั่งทำ / นอกสต็อก
         </button>

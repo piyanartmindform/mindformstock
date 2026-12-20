@@ -107,7 +107,7 @@ export function ProjectField({
         {defaultProjectId ? (
           <div className="flex flex-col gap-1.5">
             <span className="text-sm font-medium text-gray-700">โปรเจกต์</span>
-            <div className="flex min-h-12 items-center rounded-xl border border-gray-200 bg-gray-50 px-4 text-base text-gray-700">
+            <div className="flex min-h-12 items-center rounded-xl border border-gray-200 bg-gray-50 px-4 text-base text-gray-700 md:min-h-10 md:text-sm">
               {defaultProjectName || "โปรเจกต์ที่เชื่อมไว้"}
             </div>
             <input type="hidden" name="project_name" value={defaultProjectName} />
@@ -144,7 +144,7 @@ export function ProjectField({
             setProjectId(e.target.value);
             setNotice("");
           }}
-          className="h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base focus:outline-none focus:ring-2 focus:ring-brand disabled:bg-gray-50 disabled:text-gray-500"
+          className="h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base focus:outline-none focus:ring-2 focus:ring-brand disabled:bg-gray-50 disabled:text-gray-500 md:h-10 md:text-sm"
         >
           <option value="">{customer ? "ไม่เชื่อมโปรเจกต์ (บันทึกแบบเดิม)" : "เลือกลูกค้าก่อน"}</option>
           {options.map((p) => (

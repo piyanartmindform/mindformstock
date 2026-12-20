@@ -71,7 +71,7 @@ export function QrCodeListInput({ label, codes, onChange, validate }: QrCodeList
             }
           }}
           placeholder="พิมพ์หรือยิงบาร์โค้ด แล้วกด Enter"
-          className="flex-1 rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
+          className="flex-1 rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand md:py-2 md:text-sm"
         />
         <button
           type="button"

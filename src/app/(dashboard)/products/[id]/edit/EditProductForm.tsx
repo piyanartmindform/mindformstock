@@ -106,7 +106,7 @@ export function EditProductForm({ product, categories }: { product: Product; cat
           name="description"
           rows={3}
           defaultValue={product.description ?? ""}
-          className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
+          className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent md:py-2 md:text-sm"
         />
       </div>
 

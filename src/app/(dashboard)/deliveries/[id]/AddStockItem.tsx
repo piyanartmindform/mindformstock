@@ -16,7 +16,7 @@ export interface AvailableItem {
   closed: boolean;
 }
 
-const field = "h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-base";
+const field = "h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-base md:h-10 md:text-sm";
 
 // Add a stock product (from this customer's expected items, any project) to an existing round.
 export function AddStockItem({ deliveryId, available }: { deliveryId: string; available: AvailableItem[] }) {
@@ -56,7 +56,7 @@ export function AddStockItem({ deliveryId, available }: { deliveryId: string; av
     return (
       <button
         onClick={() => { setOpen(true); setQty("1"); }}
-        className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50"
+        className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50 md:min-h-10"
       >
         + เพิ่มสินค้าในระบบ (จากรายการที่สั่งไว้)
       </button>

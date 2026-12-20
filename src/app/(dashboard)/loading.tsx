@@ -5,7 +5,7 @@ export default function DashboardLoading() {
         <div className="h-6 w-40 rounded-lg bg-gray-200" />
         <div className="h-4 w-24 rounded-lg bg-gray-200" />
       </div>
-      <div className="h-12 rounded-xl bg-gray-200" />
+      <div className="h-12 rounded-xl bg-gray-200 md:h-10" />
       {[0, 1, 2, 3].map((i) => (
         <div key={i} className="rounded-2xl bg-white border border-gray-200 p-4 space-y-3">
           <div className="h-4 w-2/3 rounded-lg bg-gray-200" />

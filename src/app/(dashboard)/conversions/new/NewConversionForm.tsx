@@ -59,13 +59,13 @@ function PartsList({
             onKeyDown={(e) => {
               if (e.key === "Enter") { e.preventDefault(); setItems([...items.slice(0, i + 1), "", ...items.slice(i + 1)]); }
             }}
-            className="flex-1 min-w-0 h-12 rounded-xl border border-gray-300 bg-white px-4 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
+            className="flex-1 min-w-0 h-12 rounded-xl border border-gray-300 bg-white px-4 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent md:h-10 md:text-sm"
           />
           {items.length > 1 && (
             <button
               type="button"
               onClick={() => setItems(items.filter((_, j) => j !== i))}
-              className="h-12 px-3 rounded-xl border border-red-300 bg-white text-sm font-medium text-red-600 active:bg-red-50"
+              className="h-12 px-3 rounded-xl border border-red-300 bg-white text-sm font-medium text-red-600 active:bg-red-50 md:h-10"
             >
               ลบ
             </button>
@@ -75,7 +75,7 @@ function PartsList({
       <button
         type="button"
         onClick={() => setItems([...items, ""])}
-        className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50"
+        className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50 md:min-h-10"
       >
         + เพิ่มข้อ
       </button>
@@ -84,7 +84,7 @@ function PartsList({
 }
 
 const textareaClass =
-  "w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent";
+  "w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent md:py-2 md:text-sm";
 
 export function NewConversionForm({ products, initial }: { products: Product[]; initial?: ConversionInitial }) {
   const router = useRouter();
@@ -166,7 +166,7 @@ export function NewConversionForm({ products, initial }: { products: Product[]; 
                 <button
                   type="button"
                   onClick={() => setRows((x) => x.filter((y) => y.key !== r.key))}
-                  className="h-12 px-3 rounded-xl border border-red-300 bg-white text-sm font-medium text-red-600 active:bg-red-50"
+                  className="h-12 px-3 rounded-xl border border-red-300 bg-white text-sm font-medium text-red-600 active:bg-red-50 md:h-10"
                 >
                   ลบ
                 </button>
@@ -177,7 +177,7 @@ export function NewConversionForm({ products, initial }: { products: Product[]; 
         <button
           type="button"
           onClick={() => setRows((x) => [...x, newRow()])}
-          className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50"
+          className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50 md:min-h-10"
         >
           + เพิ่มรายการ
         </button>

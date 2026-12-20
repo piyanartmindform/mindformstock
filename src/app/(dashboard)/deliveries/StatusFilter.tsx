@@ -10,7 +10,7 @@ export function StatusFilter({ value }: { value: string }) {
       value={value}
       onChange={(e) => router.push(e.target.value ? `/deliveries?status=${e.target.value}` : "/deliveries")}
       aria-label="กรองตามสถานะ"
-      className="w-full h-12 px-4 rounded-xl border border-gray-300 bg-white text-base font-medium text-gray-900"
+      className="w-full h-12 px-4 rounded-xl border border-gray-300 bg-white text-base font-medium text-gray-900 md:h-10 md:text-sm"
     >
       <option value="">ทุกสถานะ</option>
       {DELIVERY_STATUSES.map((s) => (

@@ -110,7 +110,7 @@ export function NewExpectedOutForm({
         <button
           type="button"
           onClick={() => setRows((x) => [...x, { key: Date.now(), productId: "", qty: "" }])}
-          className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50"
+          className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50 md:min-h-10"
         >
           + เพิ่มสินค้าอีกรายการ
         </button>
@@ -130,7 +130,7 @@ export function NewExpectedOutForm({
         <textarea
           name="note"
           rows={2}
-          className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
+          className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent md:py-2 md:text-sm"
           placeholder="เช่น เลขที่ PO, กำหนดส่ง..."
         />
       </div>

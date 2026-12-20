@@ -128,7 +128,7 @@ export function ProductPicker<T extends BaseProduct>({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="ค้นหาสินค้า..."
-              className="flex-1 rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-brand"
+              className="flex-1 rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-brand md:text-sm md:py-2"
             />
           </div>
           {categories.length > 1 && (
@@ -136,7 +136,7 @@ export function ProductPicker<T extends BaseProduct>({
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               aria-label="หมวดหมู่สินค้า"
-              className="w-full h-12 px-4 rounded-xl border border-gray-300 bg-white text-base font-medium text-gray-900"
+              className="w-full h-12 px-4 rounded-xl border border-gray-300 bg-white text-base font-medium text-gray-900 md:h-10 md:text-sm"
             >
               {categories.map((c) => (
                 <option key={c} value={c}>{c}</option>

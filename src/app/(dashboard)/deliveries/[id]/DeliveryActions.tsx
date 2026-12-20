@@ -141,7 +141,7 @@ export function DeliveryActions({
         </Button>
       )}
 
-      <label className="h-12 rounded-xl border border-sky-300 bg-sky-50 text-sky-800 text-sm font-medium flex items-center justify-center gap-2 cursor-pointer active:bg-sky-100">
+      <label className="h-12 rounded-xl border border-sky-300 bg-sky-50 text-sky-800 text-sm font-medium flex items-center justify-center gap-2 cursor-pointer active:bg-sky-100 md:h-10">
         📷 แนบรูปใบส่งงานที่ลูกค้าเซ็น
         <input type="file" accept="image/*" multiple className="hidden" onChange={upload} disabled={busy} />
       </label>
@@ -157,7 +157,7 @@ export function DeliveryActions({
               type="date"
               value={details.scheduled_date}
               onChange={(e) => setDetails({ ...details, scheduled_date: e.target.value })}
-              className="mt-1 h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base"
+              className="mt-1 h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base md:h-10 md:text-sm"
             />
           </label>
           <label className="block text-sm text-gray-700">
@@ -166,7 +166,7 @@ export function DeliveryActions({
               rows={3}
               value={details.delivery_address}
               onChange={(e) => setDetails({ ...details, delivery_address: e.target.value })}
-              className="mt-1 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base"
+              className="mt-1 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base md:py-2 md:text-sm"
             />
           </label>
           <label className="block text-sm text-gray-700">
@@ -175,7 +175,7 @@ export function DeliveryActions({
               value={details.project_name}
               readOnly={initial.project_linked}
               onChange={(e) => setDetails({ ...details, project_name: e.target.value })}
-              className="mt-1 h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base read-only:bg-gray-50 read-only:text-gray-600"
+              className="mt-1 h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base read-only:bg-gray-50 read-only:text-gray-600 md:h-10 md:text-sm"
             />
             {initial.project_linked && (
               <span className="mt-1 block text-xs text-gray-500">รอบส่งนี้เชื่อมกับโปรเจกต์ในระบบ ชื่อโปรเจกต์จึงแก้ที่นี่ไม่ได้</span>
@@ -186,7 +186,7 @@ export function DeliveryActions({
             <input
               value={details.po_number}
               onChange={(e) => setDetails({ ...details, po_number: e.target.value })}
-              className="mt-1 h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base"
+              className="mt-1 h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base md:h-10 md:text-sm"
             />
           </label>
           <label className="block text-sm text-gray-700">
@@ -194,7 +194,7 @@ export function DeliveryActions({
             <input
               value={details.receiver_name}
               onChange={(e) => setDetails({ ...details, receiver_name: e.target.value })}
-              className="mt-1 h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base"
+              className="mt-1 h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base md:h-10 md:text-sm"
             />
           </label>
           <label className="block text-sm text-gray-700">
@@ -206,7 +206,7 @@ export function DeliveryActions({
               value={details.receiver_phone}
               onChange={(e) => setDetails({ ...details, receiver_phone: e.target.value })}
               placeholder="เช่น 081-234-5678"
-              className="mt-1 h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base"
+              className="mt-1 h-12 w-full rounded-xl border border-gray-300 bg-white px-4 text-base md:h-10 md:text-sm"
             />
           </label>
           <label className="block text-sm text-gray-700">
@@ -215,7 +215,7 @@ export function DeliveryActions({
               rows={2}
               value={details.note}
               onChange={(e) => setDetails({ ...details, note: e.target.value })}
-              className="mt-1 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base"
+              className="mt-1 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base md:py-2 md:text-sm"
             />
           </label>
           <Button type="submit" fullWidth loading={busy}>บันทึกรายละเอียด</Button>

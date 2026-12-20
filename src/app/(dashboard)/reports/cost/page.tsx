@@ -28,7 +28,7 @@ export default async function CostReportPage() {
           <h1 className="text-xl font-bold text-gray-900">สรุปต้นทุนสินค้า</h1>
           <Link
             href="/reports/cost/print"
-            className="h-12 px-4 rounded-xl bg-brand text-white text-sm font-medium flex items-center gap-1.5 shrink-0"
+            className="h-12 px-4 rounded-xl bg-brand text-white text-sm font-medium flex items-center gap-1.5 shrink-0 md:h-10"
           >
             <span>📄</span> PDF
           </Link>

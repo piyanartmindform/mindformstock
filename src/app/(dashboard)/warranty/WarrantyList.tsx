@@ -91,7 +91,7 @@ export function WarrantyList({ items }: { items: Item[] }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="ค้นหา รหัส QR / ชื่อลูกค้า / สินค้า..."
-            className="w-full rounded-xl border border-gray-300 bg-white pl-10 pr-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
+            className="w-full rounded-xl border border-gray-300 bg-white pl-10 pr-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand md:py-2 md:text-sm"
           />
         </div>
         <button

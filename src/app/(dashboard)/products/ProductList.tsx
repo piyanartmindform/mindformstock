@@ -36,7 +36,7 @@ export function ProductList({ products, categories }: { products: any[]; categor
         value={categoryId}
         onChange={(e) => setCategoryId(e.target.value)}
         aria-label="หมวดหมู่สินค้า"
-        className="w-full h-12 px-4 rounded-xl border border-gray-300 bg-white text-base font-medium text-gray-900"
+        className="w-full h-12 px-4 rounded-xl border border-gray-300 bg-white text-base font-medium text-gray-900 md:h-10 md:text-sm"
       >
         <option value="all">ทั้งหมด</option>
         {categories.map((c) => (

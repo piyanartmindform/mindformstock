@@ -28,8 +28,8 @@ export interface PrepLine {
   allocations: { customerItemId: string; quantity: number }[];
 }
 
-const field = "h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-base";
-const area = "w-full rounded-xl border border-gray-300 bg-white px-3 py-3 text-base";
+const field = "h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-base md:h-10 md:text-sm";
+const area = "w-full rounded-xl border border-gray-300 bg-white px-3 py-3 text-base md:py-2 md:text-sm";
 const btn =
   "inline-flex items-center justify-center h-8 px-2.5 rounded-lg border text-xs font-medium disabled:opacity-50";
 
@@ -267,7 +267,7 @@ export function CustomerItemsEditor({
       {!linksReady && (
         <p className="text-xs text-amber-700">ยังเลือกชิ้นส่วนไม่ได้ (ต้องรัน SQL delivery-customer-links.sql ก่อน)</p>
       )}
-      <label className="flex items-center justify-center gap-2 h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-gray-700 cursor-pointer active:bg-gray-100">
+      <label className="flex items-center justify-center gap-2 h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-gray-700 cursor-pointer active:bg-gray-100 md:h-10">
         📷 {file ? file.name : "เลือกรูปสินค้าสำหรับลูกค้า"}
         <input type="file" accept="image/*" className="hidden" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setRemoveImage(false); }} />
       </label>
@@ -354,7 +354,7 @@ export function CustomerItemsEditor({
         ) : (
           <button
             onClick={() => startEdit(null)}
-            className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50"
+            className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50 md:min-h-10"
           >
             + เพิ่มรายการสำหรับลูกค้า
           </button>

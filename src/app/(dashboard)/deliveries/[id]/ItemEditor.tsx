@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
-const field = "h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-base";
+const field = "h-12 w-full rounded-xl border border-gray-300 bg-white px-3 text-base md:h-10 md:text-sm";
 const btn =
   "inline-flex items-center justify-center h-8 px-2.5 rounded-lg border text-xs font-medium disabled:opacity-50";
 
@@ -189,7 +189,7 @@ export function AddCustomItem({ deliveryId }: { deliveryId: string }) {
     return (
       <button
         onClick={() => setOpen(true)}
-        className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50"
+        className="w-full min-h-12 rounded-xl border border-dashed border-gray-400 bg-white text-sm font-medium text-sky-800 active:bg-sky-50 md:min-h-10"
       >
         + เพิ่มรายการสั่งทำ / นอกสต็อก
       </button>

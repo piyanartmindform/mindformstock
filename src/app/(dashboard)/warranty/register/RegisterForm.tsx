@@ -246,7 +246,7 @@ export function RegisterForm({
         <p className="text-5xl mb-4">✅</p>
         <h2 className="text-xl font-bold text-gray-900 mb-2">ลงทะเบียนครบแล้ว</h2>
         <p className="text-gray-500 mb-6">ครบ {registeredCount}/{targetQuantity} ชิ้น</p>
-        <a href="/stock-out/expected" className="inline-flex h-12 px-6 items-center bg-green-600 text-white rounded-xl font-medium text-sm">
+        <a href="/stock-out/expected" className="inline-flex h-12 px-6 items-center bg-green-600 text-white rounded-xl font-medium text-sm md:h-10">
           กลับหน้ารายการ
         </a>
       </div>
@@ -273,13 +273,13 @@ export function RegisterForm({
           </div>
         )}
         {isComplete ? (
-          <a href="/stock-out/expected" className="inline-flex h-12 px-6 items-center bg-green-600 text-white rounded-xl font-medium text-sm">
+          <a href="/stock-out/expected" className="inline-flex h-12 px-6 items-center bg-green-600 text-white rounded-xl font-medium text-sm md:h-10">
             ครบแล้ว กลับหน้ารายการ
           </a>
         ) : (
           <button
             onClick={resetForm}
-            className="h-12 px-6 bg-brand text-white rounded-xl font-medium text-sm"
+            className="h-12 px-6 bg-brand text-white rounded-xl font-medium text-sm md:h-10"
           >
             {isBatch ? `ลงทะเบียนชิ้นที่ ${registeredCount + 1}` : "ลงทะเบียนรายการถัดไป"}
           </button>
@@ -314,7 +314,7 @@ export function RegisterForm({
             <input
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase())}
-              className="flex-1 rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
+              className="flex-1 rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand md:py-2 md:text-sm"
               placeholder="เช่น MF-00001"
               required
             />
@@ -347,7 +347,7 @@ export function RegisterForm({
             value={purchaseDate}
             onChange={(e) => setPurchaseDate(e.target.value)}
             readOnly={isBatch}
-            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand read-only:bg-gray-50 read-only:text-gray-600"
+            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand read-only:bg-gray-50 read-only:text-gray-600 md:py-2 md:text-sm"
             required
           />
           {isBatch && <p className="text-xs text-gray-500">อ้างอิงจากวันที่บันทึกขายออกของรอบนี้</p>}
@@ -362,7 +362,7 @@ export function RegisterForm({
             step="0.5"
             value={warrantyYears}
             onChange={(e) => setWarrantyYears(Number(e.target.value))}
-            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
+            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand md:py-2 md:text-sm"
             placeholder="0 = ไม่มีประกัน"
           />
         </div>
@@ -380,7 +380,7 @@ export function RegisterForm({
           <textarea
             name="notes"
             rows={2}
-            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand"
+            className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 text-base focus:outline-none focus:ring-2 focus:ring-brand md:py-2 md:text-sm"
             placeholder="หมายเหตุ (ถ้ามี)"
           />
         </div>
