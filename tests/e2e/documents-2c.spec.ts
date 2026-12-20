@@ -3,7 +3,7 @@
 // Writing tests use a fresh project each run.
 import { test, expect, type Page } from "@playwright/test";
 import { ADMIN, STAFF, PASSWORD, login } from "./helpers";
-import { dockerAvailable, guardSelfTest, localRead, withAiMode, withoutSelect } from "./localDb";
+import { assertLocalTestDb, guardSelfTest, isLocalDockerEndpoint, isLoopbackBinding, localRead, withAiMode, withoutSelect } from "./localDb";
 
 const CUSTOMER_A = "e2e20000-0000-4000-8000-000000000001";
 const FIX = "tests/fixtures/documents";
@@ -364,7 +364,7 @@ test("flow: documents -> check with the original -> quotation -> back; no button
 
 test("AI OFF: app = mock but database = off -> no read button, API 403, nothing stored (local test DB)", async ({ page }) => {
   desktopOnly();
-  test.skip(!dockerAvailable(), "needs the local Supabase container (docker)");
+  assertLocalTestDb(); // a failed safety check FAILS the test (never skipped)
   test.setTimeout(120_000);
   const pid = await freshProject(`งาน AI OFF E2E ${Date.now()}`);
   await login(page, ADMIN);
@@ -410,7 +410,7 @@ test("AI OFF: app = mock but database = off -> no read button, API 403, nothing 
 
 test("source review: a failed load is not shown as 'no data', and can be retried", async ({ page }) => {
   desktopOnly();
-  test.skip(!dockerAvailable(), "needs the local Supabase container (docker)");
+  assertLocalTestDb(); // a failed safety check FAILS the test (never skipped)
   await login(page, ADMIN);
   const [sq] = await rest<any[]>("supplier_quotes_mf?select=id,project_id,document_id,document:project_documents_mf!supplier_quotes_mf_document_id_fkey!inner(file_kind),project:projects_mf!inner(name)&document.file_kind=in.(pdf,image)&project.name=like.*E2E*&order=created_at.desc&limit=1");
   test.skip(!sq, "needs a supplier price read from a PDF/photo");
@@ -451,8 +451,20 @@ test("source review: a failed load is not shown as 'no data', and can be retried
 
 test("local DB helper: refuses to change anything unless the database says it is a test database", async () => {
   desktopOnly();
-  test.skip(!dockerAvailable(), "needs the local Supabase container (docker)");
+  assertLocalTestDb(); // a failed safety check FAILS the test (never skipped)
   const before = localRead("select environment || '/' || ai_extract_mode from public.runtime_settings_mf");
   expect(guardSelfTest()).toContain("refusing - runtime_settings_mf.environment is not 'test'");
   expect(localRead("select environment || '/' || ai_extract_mode from public.runtime_settings_mf")).toBe(before); // rolled back
+});
+
+test("local DB helper: Docker target rules accept loopback only", async () => {
+  desktopOnly();
+  for (const ok of ["npipe:////./pipe/dockerDesktopLinuxEngine", "unix:///var/run/docker.sock", "tcp://127.0.0.1:2375", "tcp://[::1]:2376", "tcp://localhost:2375"]) {
+    expect(isLocalDockerEndpoint(ok), ok).toBe(true);
+  }
+  for (const bad of ["", "tcp://0.0.0.0:2375", "tcp://[::]:2375", "tcp://192.168.1.20:2375", "tcp://docker.example.com:2376", "ssh://user@host", "tcp://127.0.0.1.evil.com:2375"]) {
+    expect(isLocalDockerEndpoint(bad), bad).toBe(false);
+  }
+  for (const ok of ["127.0.0.1:54322", "[::1]:54322"]) expect(isLoopbackBinding(ok), ok).toBe(true);
+  for (const bad of ["0.0.0.0:54322", "[::]:54322", "192.168.1.20:54322", ":::54322", "127.0.0.1"]) expect(isLoopbackBinding(bad), bad).toBe(false);
 });

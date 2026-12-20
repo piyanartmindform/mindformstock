@@ -3,9 +3,12 @@
 //
 // Safety, checked every time:
 //  1. the tests point at a local API (127.0.0.1 / localhost);
-//  2. Docker itself is local (context endpoint npipe:// or unix://, never tcp:// or ssh://);
+//  2. Docker itself is local: DOCKER_HOST (if set) and the active context endpoint must be npipe://, unix://, or
+//     tcp:// to 127.0.0.1 / [::1] / localhost. ssh://, any other host and the wildcards 0.0.0.0 / [::] are refused;
 //  3. the container is this repo's local DB (supabase_db_<project_id from supabase/config.jsonc>), running, with its
-//     Postgres port published only on the loopback / local interfaces;
+//     Postgres port published on loopback ONLY (127.0.0.1 / [::1]); a wildcard binding (0.0.0.0 / [::]) is refused
+//     because it exposes the database to the network.
+// Any failed check throws: the test FAILS, it is never skipped.
 //  4. every statement that changes data or privileges runs in ONE transaction that first checks
 //     runtime_settings_mf.environment = 'test' (and that no non-test customers exist) and aborts otherwise;
 //  5. helpers restore exactly the state they found (not a hard-coded value).
@@ -13,6 +16,10 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 const LOCAL_HOSTS = ["127.0.0.1", "localhost"];
+/** npipe:// or unix:// (same machine), or tcp:// to loopback. ssh://, other hosts and 0.0.0.0 / [::] are refused. */
+export const isLocalDockerEndpoint = (e: string) => /^(npipe:\/\/|unix:\/\/|tcp:\/\/(127\.0\.0\.1|\[::1\]|localhost):\d+\/?$)/.test(e);
+/** A published port as `docker port` prints it: loopback only (127.0.0.1 / [::1]); wildcards are refused. */
+export const isLoopbackBinding = (p: string) => /^(127\.0\.0\.1|\[::1\]):\d+$/.test(p);
 
 function run(cmd: string, args: string[], input?: string) {
   return spawnSync(cmd, args, { input, encoding: "utf8" });
@@ -24,16 +31,21 @@ function container(): string {
   const api = process.env.E2E_API_URL ?? "";
   if (!api || !LOCAL_HOSTS.includes(new URL(api).hostname)) throw new Error(`localDb: E2E_API_URL is not local (${api || "unset"})`);
 
-  const endpoint = run("docker", ["context", "inspect", "-f", "{{.Endpoints.docker.Host}}"]).stdout.trim();
-  if (!/^(npipe|unix):\/\//.test(endpoint)) throw new Error(`localDb: Docker endpoint is not local (${endpoint || "unknown"})`);
+  const endpoints = [process.env.DOCKER_HOST || null, run("docker", ["context", "inspect", "-f", "{{.Endpoints.docker.Host}}"]).stdout.trim()];
+  for (const e of endpoints) {
+    if (e !== null && !isLocalDockerEndpoint(e)) throw new Error(`localDb: Docker endpoint is not loopback/local (${e || "unknown"})`);
+  }
 
   const projectId = readFileSync("supabase/config.jsonc", "utf8").match(/^\s*"project_id":\s*"([^"]+)"/m)?.[1];
   if (projectId !== "mindform_stock") throw new Error(`localDb: unexpected project_id ${projectId}`);
   const name = `supabase_db_${projectId}`;
   if (run("docker", ["inspect", "-f", "{{.State.Running}}", name]).stdout.trim() !== "true") throw new Error(`localDb: ${name} is not running`);
   const ports = run("docker", ["port", name, "5432/tcp"]).stdout.trim().split(/\r?\n/).filter(Boolean);
-  if (!ports.length || !ports.every((p) => /^(127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):\d+$/.test(p))) {
-    throw new Error(`localDb: ${name} publishes [${ports.join(", ")}] - not a local-only database`);
+  if (!ports.length || !ports.every(isLoopbackBinding)) {
+    throw new Error(
+      `localDb: ${name} publishes [${ports.join(", ")}] - not loopback-only. Bind Docker's published ports to 127.0.0.1 ` +
+        `(Docker Desktop > Settings > Docker Engine: "ip": "127.0.0.1"), restart the local stack, then run again.`,
+    );
   }
   checked = name;
   return name;
@@ -75,13 +87,9 @@ export function guardSelfTest(): string {
   return r.status === 0 ? "" : r.stderr;
 }
 
-export function dockerAvailable(): boolean {
-  try {
-    container();
-    return true;
-  } catch {
-    return false;
-  }
+/** Runs every target check now and throws if one fails (call at the start of a test: a failure FAILS the test). */
+export function assertLocalTestDb(): void {
+  container();
 }
 
 /** Run fn with the AI reading switch at `mode`, then put back whatever it was. */
