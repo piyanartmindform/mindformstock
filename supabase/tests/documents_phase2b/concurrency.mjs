@@ -52,8 +52,10 @@ const results = [];
 const record = (name, ok, detail = "") => results.push({ name, ok, detail });
 
 // --- fixtures: a fake project, a CSV document and a confirmed quotation set (local DB only) ---
+// Re-runnable without a reset: own project, own document numbers (unique across projects) and fresh request ids.
+const RUN = Date.now().toString(36);
 const PROJECT = sql(`insert into projects_mf (customer_id, name)
-  select id, 'งานทดสอบ concurrency' from customers_mf where name like 'ลูกค้าทดสอบ%' order by name limit 1 returning id;`);
+  select id, 'งานทดสอบ concurrency ${RUN}' from customers_mf where name like 'ลูกค้าทดสอบ%' order by name limit 1 returning id;`);
 const SHA = (c) => c.repeat(64);
 sql(`insert into storage.objects (bucket_id, name, metadata) values
   ('project-docs', '${PROJECT}/${SHA("c")}.csv', '{"size": 100}'),
@@ -70,9 +72,9 @@ const last = (r) => r.out.split("\n").filter((l) => l.startsWith("{")).pop();
 
 // C1: two different imports of the same document at the same moment -> both finish, one after the other, no deadlock
 {
-  const a = session(asAdmin(importCall(null, "พร้อมกัน A", "QT-CC-A"), 2));
+  const a = session(asAdmin(importCall(null, "พร้อมกัน A", `QT-CC-A-${RUN}`), 2));
   await sleep(400);
-  const b = session(asAdmin(importCall(null, "พร้อมกัน B", "QT-CC-B")));
+  const b = session(asAdmin(importCall(null, "พร้อมกัน B", `QT-CC-B-${RUN}`)));
   const [ra, rb] = await Promise.all([a, b]);
   record("C1 two imports of one document at once: both succeed, no deadlock", ra.ok && rb.ok, `${ra.err} ${rb.err}`);
   record("C1b the second waited for the first (document row locked during the import)", rb.ms >= 1500, `B took ${rb.ms} ms`);
@@ -81,11 +83,11 @@ const last = (r) => r.out.split("\n").filter((l) => l.startsWith("{")).pop();
 
 // C2: the same request sent twice at once (double submit / retry) -> exactly one draft
 {
-  const RID = "88888888-0000-4000-8000-000000000001";
+  const RID = crypto.randomUUID();
   const before = count();
-  const a = session(asAdmin(importCall(null, "ส่งซ้ำ", "QT-CC-R", RID), 2));
+  const a = session(asAdmin(importCall(null, "ส่งซ้ำ", `QT-CC-R-${RUN}`, RID), 2));
   await sleep(400);
-  const b = session(asAdmin(importCall(null, "ส่งซ้ำ", "QT-CC-R", RID)));
+  const b = session(asAdmin(importCall(null, "ส่งซ้ำ", `QT-CC-R-${RUN}`, RID)));
   const [ra, rb] = await Promise.all([a, b]);
   const ja = ra.ok ? JSON.parse(last(ra)) : {};
   const jb = rb.ok ? JSON.parse(last(rb)) : {};
@@ -96,7 +98,7 @@ const last = (r) => r.out.split("\n").filter((l) => l.startsWith("{")).pop();
 
 // C3: two imports as a new revision of the same set at once -> one draft revision; the other is refused cleanly
 {
-  const base = JSON.parse(last({ out: sql(asAdmin(importCall(null, "ชุดฐาน", "QT-CC-BASE"))) })).quotation_id;
+  const base = JSON.parse(last({ out: sql(asAdmin(importCall(null, "ชุดฐาน", `QT-CC-BASE-${RUN}`))) })).quotation_id;
   sql(asAdmin(`select confirm_quotation('${base}');`));
   const before = Number(sql(`select count(*) from quotations_mf where series_id = (select series_id from quotations_mf where id = '${base}');`));
   const a = session(asAdmin(importCall(base, null, ""), 2));
@@ -115,7 +117,7 @@ const last = (r) => r.out.split("\n").filter((l) => l.startsWith("{")).pop();
   await sleep(400);
   const b = session(asAdmin(reg));
   const [ra, rb] = await Promise.all([a, b]);
-  const rows = Number(sql(`select count(*) from project_documents_mf where sha256 = '${SHA("d")}';`));
+  const rows = Number(sql(`select count(*) from project_documents_mf where project_id = '${PROJECT}' and sha256 = '${SHA("d")}';`));
   record("C4 same file registered twice at once: one row, the other told it already exists",
     ra.ok && !rb.ok && /มีในโปรเจกต์แล้ว/.test(rb.err) && rows === 1, `${rb.err} rows=${rows}`);
 }

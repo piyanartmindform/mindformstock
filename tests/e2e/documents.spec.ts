@@ -299,7 +299,7 @@ test("admin: a file left in storage by a dropped upload is recorded only if its 
 test("staff and anonymous: the storage bucket and document functions refuse them", async () => {
   test.skip(test.info().project.name !== "desktop", "API check: once");
   // something real to (not) see
-  const [doc] = await rest<any[]>("project_documents_mf?select=id,project_id,storage_path&limit=1");
+  const [doc] = await rest<any[]>("project_documents_mf?select=id,project_id,storage_path,project:projects_mf!inner(name)&project.name=like.*E2E*&limit=1");
   expect(doc).toBeTruthy();
   const staff = await signIn(STAFF);
   const anon = { apikey: process.env.E2E_ANON_KEY! };

@@ -4,7 +4,8 @@
 //   npx supabase start && node scripts/local-test/setup-local-db.mjs
 //   node supabase/tests/documents_phase2c/concurrency.mjs
 //
-// Leaves fake rows behind (storage rows without files): run setup-local-db.mjs again before the e2e tests.
+// Re-runnable without a reset: every run makes its own project and uses fresh request ids, so earlier runs never
+// collide. Each run leaves its fake rows behind (a project named "งานทดสอบ concurrency 2C <run>", storage rows without files).
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { LOCAL_PROJECT_ID, localStatus } from "../../../scripts/local-test/lib.mjs";
@@ -50,8 +51,9 @@ const results = [];
 const record = (name, ok, detail = "") => results.push({ name, ok, detail });
 
 // --- fixtures (local DB only): a project with two supplier CSVs and one PDF ---
+const RUN = Date.now().toString(36);
 const PROJECT = sql(`insert into projects_mf (customer_id, name)
-  select id, 'งานทดสอบ concurrency 2C' from customers_mf where name like 'ลูกค้าทดสอบ%' order by name limit 1 returning id;`);
+  select id, 'งานทดสอบ concurrency 2C ${RUN}' from customers_mf where name like 'ลูกค้าทดสอบ%' order by name limit 1 returning id;`);
 const SHA = (c) => c.repeat(64);
 sql(`insert into storage.objects (bucket_id, name, metadata) values
   ('project-docs', '${PROJECT}/${SHA("e")}.csv', '{"size": 100}'),
@@ -71,7 +73,7 @@ const quotes = () => Number(sql(`select count(*) from supplier_quotes_mf where p
 
 // S1: the same request id twice at once -> one supplier quote, the second call gets it back
 {
-  const rid = "c2c00000-0000-4000-8000-000000000001";
+  const rid = crypto.randomUUID();
   const a = session(asAdmin(supplierCall(DOC1, "PI-CC-1", rid), 2));
   await sleep(400);
   const b = session(asAdmin(supplierCall(DOC1, "PI-CC-1", rid)));
@@ -100,9 +102,9 @@ const quotes = () => Number(sql(`select count(*) from supplier_quotes_mf where p
     last({ out: sql(asAdmin(`select save_ai_extraction('${PDF}', 'mock', '{"mock":true,"header":{},"items":[],"totals":{}}'::jsonb, null)::text;`)) }),
   ).extraction_id;
   const before = quotes();
-  const a = session(asAdmin(supplierCall(PDF, "PI-CC-3", "c2c00000-0000-4000-8000-000000000003", ext), 2));
+  const a = session(asAdmin(supplierCall(PDF, "PI-CC-3", crypto.randomUUID(), ext), 2));
   await sleep(400);
-  const b = session(asAdmin(supplierCall(PDF, "PI-CC-4", "c2c00000-0000-4000-8000-000000000004", ext)));
+  const b = session(asAdmin(supplierCall(PDF, "PI-CC-4", crypto.randomUUID(), ext)));
   const [ra, rb] = await Promise.all([a, b]);
   const st = sql(`select status || ' ' || (supplier_quote_id is not null) from document_extractions_mf where id = '${ext}';`);
   record("S3 one reader result applied twice at once: applied once, the second refused (already used)",

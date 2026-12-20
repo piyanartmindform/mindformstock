@@ -3,8 +3,7 @@
 // Writing tests use a fresh project each run.
 import { test, expect, type Page } from "@playwright/test";
 import { ADMIN, STAFF, PASSWORD, login } from "./helpers";
-import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { dockerAvailable, guardSelfTest, localRead, withAiMode, withoutSelect } from "./localDb";
 
 const CUSTOMER_A = "e2e20000-0000-4000-8000-000000000001";
 const FIX = "tests/fixtures/documents";
@@ -39,17 +38,6 @@ async function upload(page: Page, file: string) {
   await page.locator("#doc-file").setInputFiles(`${FIX}/${file}`);
   await expect(page.getByText("กำลังอัปโหลด…")).toHaveCount(0, { timeout: 20_000 });
 }
-// Owner-level SQL on the LOCAL test database only (the AI switch can't be changed through any API role, by design).
-// Pinned to the local Supabase container of this repo, and only when the tests already point at a local API.
-function localDb(sql: string): string {
-  const host = new URL(api()).hostname;
-  const projectId = readFileSync("supabase/config.jsonc", "utf8").match(/^\s*"project_id":\s*"([^"]+)"/m)?.[1];
-  if (!["127.0.0.1", "localhost"].includes(host) || projectId !== "mindform_stock") throw new Error("localDb: not the local test database");
-  const r = spawnSync("docker", ["exec", "-i", `supabase_db_${projectId}`, "psql", "-q", "-At", "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1"], { input: sql, encoding: "utf8" });
-  if (r.status !== 0) throw new Error(`localDb failed: ${r.stderr || r.error}`);
-  return r.stdout.trim();
-}
-const dockerAvailable = () => spawnSync("docker", ["version"], { encoding: "utf8" }).status === 0;
 const desktopOnly = () => test.skip(test.info().project.name !== "desktop", "writes data: desktop run only");
 const docItem = (page: Page, name: string) => page.locator(`li[data-doc="${name}"]`);
 const salesValue = async (pid: string) => (await rest<any[]>(`project_values_mf?project_id=eq.${pid}&select=value_before_vat`))[0]?.value_before_vat ?? null;
@@ -258,7 +246,7 @@ test("staff and anonymous: no supplier prices, no reading, no supplier functions
 
 test("layout: supplier tab, supplier price page and source review fit the screen", async ({ page }) => {
   await login(page, ADMIN);
-  const [sq] = await rest<any[]>("supplier_quotes_mf?select=id,project_id,document_id&order=created_at.desc&limit=1");
+  const [sq] = await rest<any[]>("supplier_quotes_mf?select=id,project_id,document_id,project:projects_mf!inner(name)&project.name=like.*E2E*&order=created_at.desc&limit=1");
   test.skip(!sq, "needs a supplier price from the desktop run");
   const review = `/projects/${sq.project_id}/documents/${sq.document_id}/review`;
   for (const url of [`/projects/${sq.project_id}?tab=supplier`, `/projects/${sq.project_id}/supplier-quotes/${sq.id}`, `/projects/${sq.project_id}?tab=documents`, review]) {
@@ -271,7 +259,7 @@ test("layout: supplier tab, supplier price page and source review fit the screen
 
 test("source review: side by side on desktop, a two-way switch on a phone", async ({ page }) => {
   await login(page, ADMIN);
-  const [sq] = await rest<any[]>("supplier_quotes_mf?select=project_id,document_id,document:project_documents_mf!supplier_quotes_mf_document_id_fkey!inner(file_kind)&document.file_kind=eq.image&order=created_at.desc&limit=5");
+  const [sq] = await rest<any[]>("supplier_quotes_mf?select=project_id,document_id,document:project_documents_mf!supplier_quotes_mf_document_id_fkey!inner(file_kind),project:projects_mf!inner(name)&document.file_kind=eq.image&project.name=like.*E2E*&order=created_at.desc&limit=5");
   test.skip(!sq?.document, "needs the photo supplier price from the desktop run");
   await page.goto(`/projects/${sq.project_id}/documents/${sq.document_id}/review`);
   const tabs = page.getByRole("tablist", { name: "สลับมุมมอง" });
@@ -383,7 +371,7 @@ test("AI OFF: app = mock but database = off -> no read button, API 403, nothing 
   await page.goto(`/projects/${pid}?tab=documents`);
   await upload(page, "supplier-quote-3pages.pdf");
   const [doc] = await rest<any[]>(`project_documents_mf?project_id=eq.${pid}&select=id`);
-  expect(localDb("select environment || '/' || ai_extract_mode from public.runtime_settings_mf")).toBe("test/mock");
+  expect(localRead("select environment || '/' || ai_extract_mode from public.runtime_settings_mf")).toBe("test/mock");
 
   // no API role can switch it, not even the service role
   const flip = await fetch(`${api()}/rest/v1/runtime_settings_mf?id=eq.true`, {
@@ -393,8 +381,7 @@ test("AI OFF: app = mock but database = off -> no read button, API 403, nothing 
   });
   expect(flip.status).toBeGreaterThanOrEqual(400);
 
-  localDb("update public.runtime_settings_mf set ai_extract_mode = 'off', updated_at = now();");
-  try {
+  await withAiMode("off", async () => {
     await page.goto(`/projects/${pid}?tab=documents`);
     const item = docItem(page, "supplier-quote-3pages.pdf");
     await expect(item.getByRole("link", { name: "อ่านข้อมูลเพื่อนำเข้า" })).toHaveCount(0);
@@ -417,29 +404,26 @@ test("AI OFF: app = mock but database = off -> no read button, API 403, nothing 
     expect(rpc.status).toBeGreaterThanOrEqual(400);
     expect(JSON.stringify(await rpc.json())).toContain("ปิดอยู่ในระบบนี้");
     expect(await rest<any[]>(`document_extractions_mf?document_id=eq.${doc.id}&select=id`)).toHaveLength(0);
-  } finally {
-    localDb("update public.runtime_settings_mf set ai_extract_mode = 'mock', updated_at = now();");
-  }
+  });
+  expect(localRead("select ai_extract_mode from public.runtime_settings_mf")).toBe("mock"); // put back as found
 });
 
 test("source review: a failed load is not shown as 'no data', and can be retried", async ({ page }) => {
   desktopOnly();
   test.skip(!dockerAvailable(), "needs the local Supabase container (docker)");
   await login(page, ADMIN);
-  const [sq] = await rest<any[]>("supplier_quotes_mf?select=id,project_id,document_id,document:project_documents_mf!supplier_quotes_mf_document_id_fkey!inner(file_kind)&document.file_kind=in.(pdf,image)&order=created_at.desc&limit=1");
+  const [sq] = await rest<any[]>("supplier_quotes_mf?select=id,project_id,document_id,document:project_documents_mf!supplier_quotes_mf_document_id_fkey!inner(file_kind),project:projects_mf!inner(name)&document.file_kind=in.(pdf,image)&project.name=like.*E2E*&order=created_at.desc&limit=1");
   test.skip(!sq, "needs a supplier price read from a PDF/photo");
   const url = `/projects/${sq.project_id}/documents/${sq.document_id}/review`;
 
   // data could not be read (simulated on the local DB) -> an error with retry, never "no data"
-  localDb("revoke select on public.supplier_quotes_mf from authenticated;");
-  try {
+  await withoutSelect("supplier_quotes_mf", "authenticated", async () => {
     await page.goto(url);
     await expect(page.getByTestId("review-load-error")).toContainText("โหลดข้อมูลที่นำเข้าจากเอกสารนี้ไม่สำเร็จ");
     await expect(page.getByTestId("review-load-error")).toContainText("ข้อมูลยังอยู่ในระบบ");
     await expect(page.getByTestId("review-empty")).toHaveCount(0);
-  } finally {
-    localDb("grant select on public.supplier_quotes_mf to authenticated;");
-  }
+  });
+  expect(localRead("select has_table_privilege('authenticated', 'public.supplier_quotes_mf', 'SELECT')")).toBe("t");
   await page.getByRole("button", { name: "โหลดใหม่" }).click();
   await expect(page.getByTestId("review-load-error")).toHaveCount(0);
   await expect(page.locator('[data-imported="supplier"]').first()).toBeVisible();
@@ -463,4 +447,12 @@ test("source review: a failed load is not shown as 'no data', and can be retried
   await page.getByTestId("source-error").getByRole("button", { name: "ลองอีกครั้ง" }).click();
   await expect(page.getByTestId("source-error")).toHaveCount(0);
   await expect(page.getByTestId(doc.file_kind === "pdf" ? "source-pdf" : "source-image")).toBeVisible();
+});
+
+test("local DB helper: refuses to change anything unless the database says it is a test database", async () => {
+  desktopOnly();
+  test.skip(!dockerAvailable(), "needs the local Supabase container (docker)");
+  const before = localRead("select environment || '/' || ai_extract_mode from public.runtime_settings_mf");
+  expect(guardSelfTest()).toContain("refusing - runtime_settings_mf.environment is not 'test'");
+  expect(localRead("select environment || '/' || ai_extract_mode from public.runtime_settings_mf")).toBe(before); // rolled back
 });
