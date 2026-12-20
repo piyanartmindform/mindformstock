@@ -81,7 +81,7 @@ export function ProductPicker<T extends BaseProduct>({
         type="button"
         onClick={() => !disabled && setOpen(true)}
         disabled={disabled}
-        className="w-full flex items-center gap-3 rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-left focus:outline-none focus:ring-2 focus:ring-brand disabled:opacity-60"
+        className="w-full flex items-center gap-3 rounded-xl border border-gray-300 bg-white px-3 py-2.5 md:py-1.5 text-left focus:outline-none focus:ring-2 focus:ring-brand disabled:opacity-60"
       >
         {selected?.image_urls?.[0] ? (
           <Image
@@ -89,22 +89,22 @@ export function ProductPicker<T extends BaseProduct>({
             alt={selected.name}
             width={80}
             height={56}
-            className="h-12 w-auto max-w-16 rounded-lg object-contain shrink-0 bg-white"
+            className="h-12 w-auto max-w-16 rounded-lg object-contain shrink-0 bg-white md:h-9"
           />
         ) : (
-          <div className="w-12 h-12 rounded-lg bg-gray-100 flex items-center justify-center shrink-0 text-lg">📦</div>
+          <div className="w-12 h-12 rounded-lg bg-gray-100 flex items-center justify-center shrink-0 text-lg md:w-9 md:h-9 md:text-base">📦</div>
         )}
         <div className="flex-1 min-w-0">
           {selected ? (
             <>
-              <p className="text-base text-gray-900 truncate">
+              <p className="text-base text-gray-900 truncate md:text-sm">
                 {selected.name}
                 {selected.model ? ` (${selected.model})` : ""}
               </p>
               {renderExtra && <div className="text-sm text-gray-500">{renderExtra(selected)}</div>}
             </>
           ) : (
-            <p className="text-base text-gray-400">{placeholder}</p>
+            <p className="text-base text-gray-400 md:text-sm">{placeholder}</p>
           )}
         </div>
         {!disabled && (

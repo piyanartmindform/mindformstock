@@ -101,7 +101,7 @@ export function EditProductForm({ product, categories }: { product: Product; cat
       />
 
       <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium text-gray-700">รายละเอียด</label>
+        <label className="text-sm font-medium text-gray-700 md:text-xs">รายละเอียด</label>
         <textarea
           name="description"
           rows={3}

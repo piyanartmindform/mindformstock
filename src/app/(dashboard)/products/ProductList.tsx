@@ -80,9 +80,9 @@ export function ProductList({ products, categories }: { products: any[]; categor
               <Link key={p.id} href={`/products/${p.id}`}>
                 <Card className="flex items-center gap-3 active:scale-95 transition-transform">
                   {p.image_urls?.[0] ? (
-                    <Image src={p.image_urls[0]} alt={p.name} width={80} height={56} className="h-14 w-auto max-w-20 rounded-xl object-contain shrink-0" />
+                    <Image src={p.image_urls[0]} alt={p.name} width={80} height={56} className="h-14 w-auto max-w-20 rounded-xl object-contain shrink-0 md:h-11" />
                   ) : (
-                    <div className="w-14 h-14 rounded-xl bg-gray-100 flex items-center justify-center shrink-0 text-2xl">📦</div>
+                    <div className="w-14 h-14 rounded-xl bg-gray-100 flex items-center justify-center shrink-0 text-2xl md:w-11 md:h-11 md:text-xl">📦</div>
                   )}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -97,7 +97,7 @@ export function ProductList({ products, categories }: { products: any[]; categor
                     )}
                   </div>
                   <div className="text-right shrink-0">
-                    <p className={`text-xl font-bold ${isLow ? "text-red-500" : "text-gray-900"}`}>
+                    <p className={`text-xl font-bold md:text-lg ${isLow ? "text-red-500" : "text-gray-900"}`}>
                       {p.current_stock}
                     </p>
                     <p className="text-xs text-gray-400">{p.unit}</p>
