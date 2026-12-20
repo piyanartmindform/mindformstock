@@ -44,10 +44,13 @@ export type QuoteOption = { id: string; label: string };
 type UploadState = { name: string; status: "working" | "done" | "error"; message: string };
 
 const control =
-  "h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
-const label = "text-[13px] font-semibold text-ink";
+  "h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
+const label = "text-[13px] font-semibold text-ink md:text-xs";
+// compact buttons from tablet up; phones keep the 44px touch size
+const btnP = `${btnPrimary} md:min-h-9 md:px-3`;
+const btnS = `${btnSecondary} md:min-h-9 md:px-3`;
 const btnDanger =
-  "inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-[9px] border border-[#b2433d] bg-[#b2433d] px-4 text-sm font-semibold text-white hover:bg-[#953630] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#9dd8f4] disabled:opacity-60";
+  "inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-[9px] border border-[#b2433d] md:min-h-9 md:px-3 bg-[#b2433d] px-4 text-sm font-semibold text-white hover:bg-[#953630] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#9dd8f4] disabled:opacity-60";
 
 export function ProjectDocuments({
   projectId,
@@ -144,12 +147,12 @@ export function ProjectDocuments({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <section aria-labelledby="upload-title" className="rounded-[12px] border border-line p-4">
         <h3 id="upload-title" className="text-sm font-bold text-ink">อัปโหลดเอกสารต้นฉบับ</h3>
         <p className="mt-0.5 text-xs text-muted">{ACCEPT_LABEL} · เก็บแบบส่วนตัว เปิดดูได้เฉพาะ Admin</p>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="doc-type" className={label}>ประเภทเอกสาร</label>
             <select id="doc-type" value={docType} onChange={(e) => setDocType(e.target.value as DocType)} className={control}>
               {(Object.keys(DOC_TYPE_LABEL) as DocType[]).map((t) => (
@@ -157,7 +160,7 @@ export function ProjectDocuments({
               ))}
             </select>
           </div>
-          <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="doc-quote" className={label}>เกี่ยวกับใบเสนอราคา</label>
             <select id="doc-quote" value={quoteId} onChange={(e) => setQuoteId(e.target.value)} className={control}>
               <option value="">ไม่ระบุ</option>
@@ -166,7 +169,7 @@ export function ProjectDocuments({
               ))}
             </select>
           </div>
-          <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2 lg:col-span-1">
+          <div className="flex min-w-0 flex-col gap-1 sm:col-span-2 lg:col-span-1">
             <label htmlFor="doc-note" className={label}>หมายเหตุ</label>
             <input id="doc-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น ฉบับที่ลูกค้าเซ็นแล้ว" className={control} />
           </div>
@@ -183,7 +186,7 @@ export function ProjectDocuments({
         />
         <label
           htmlFor="doc-file"
-          className={`mt-3 flex min-h-[64px] cursor-pointer items-center justify-center rounded-[10px] border-2 border-dashed border-[#9dd8f4] bg-[#f2faff] px-4 text-center text-sm font-semibold text-[#1676a8] hover:bg-[#e7f4fc] ${busy ? "pointer-events-none opacity-60" : ""}`}
+          className={`mt-3 flex min-h-[56px] md:min-h-[48px] cursor-pointer items-center justify-center rounded-[10px] border-2 border-dashed border-[#9dd8f4] bg-[#f2faff] px-4 text-center text-sm font-semibold text-[#1676a8] hover:bg-[#e7f4fc] ${busy ? "pointer-events-none opacity-60" : ""}`}
         >
           {busy ? "กำลังอัปโหลด…" : "+ เลือกไฟล์ (เลือกได้หลายไฟล์)"}
         </label>
@@ -210,7 +213,7 @@ export function ProjectDocuments({
           <p className="mt-1">อัปโหลดใบเสนอราคา แบบ หรือรูปหน้างานไว้ที่นี่ ไฟล์ Excel/CSV นำเข้าเป็นใบเสนอราคาได้</p>
         </div>
       ) : (
-        <ul className="space-y-3" aria-label="เอกสารของโปรเจกต์">
+        <ul className="space-y-2.5" aria-label="เอกสารของโปรเจกต์">
           {active.map((d) => (
             <DocItem key={`${d.id}-${d.quotation_id}`} doc={d} projectId={projectId} quotes={quotes} people={people} />
           ))}
@@ -253,8 +256,8 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
   }
 
   return (
-    <li className="rounded-[12px] border border-line p-4" data-doc={doc.file_name}>
-      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+    <li className="rounded-[12px] border border-line p-4 md:px-4 md:py-3" data-doc={doc.file_name}>
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <StatusPill tone={doc.file_kind === "xlsx" || doc.file_kind === "csv" ? "info" : "gray"}>{DOC_KIND_LABEL[doc.file_kind]}</StatusPill>
@@ -279,23 +282,23 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
             </p>
           )}
         </div>
-        <div className="flex flex-wrap gap-2 md:shrink-0 md:justify-end">
-          <OpenDocumentButton path={doc.storage_path} className={btnSecondary} label={`เปิดไฟล์ ${doc.file_name}`} />
+        <div className="flex flex-wrap gap-2 xl:shrink-0 xl:justify-end">
+          <OpenDocumentButton path={doc.storage_path} className={btnS} label={`เปิดไฟล์ ${doc.file_name}`} />
           {!isArchived && IMPORTABLE.includes(doc.file_kind) && (
-            <Link href={`/projects/${projectId}/documents/${doc.id}/import`} className={btnPrimary}>นำเข้าเป็นใบเสนอราคา</Link>
+            <Link href={`/projects/${projectId}/documents/${doc.id}/import`} className={btnP}>นำเข้าเป็นใบเสนอราคา</Link>
           )}
           {!isArchived && (
             <>
-              <button type="button" onClick={() => setMode(mode === "link" ? null : "link")} className={btnSecondary} aria-expanded={mode === "link"}>
+              <button type="button" onClick={() => setMode(mode === "link" ? null : "link")} className={btnS} aria-expanded={mode === "link"}>
                 ผูกใบเสนอราคา
               </button>
-              <button type="button" onClick={() => setMode(mode === "archive" ? null : "archive")} className={btnSecondary} aria-expanded={mode === "archive"}>
+              <button type="button" onClick={() => setMode(mode === "archive" ? null : "archive")} className={btnS} aria-expanded={mode === "archive"}>
                 เก็บถาวร
               </button>
             </>
           )}
           {isArchived && (
-            <button type="button" disabled={busy} onClick={() => run("restore_project_document", { p_id: doc.id })} className={btnSecondary}>
+            <button type="button" disabled={busy} onClick={() => run("restore_project_document", { p_id: doc.id })} className={btnS}>
               นำกลับมา
             </button>
           )}
@@ -307,7 +310,7 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
 
       {mode === "link" && (
         <div className="mt-3 flex flex-col gap-2 rounded-[10px] bg-[#f7f9fb] p-3 sm:flex-row sm:items-end">
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
             <label htmlFor={`link-${doc.id}`} className={label}>เอกสารนี้เป็นของใบเสนอราคา</label>
             <select id={`link-${doc.id}`} value={linkTo} onChange={(e) => setLinkTo(e.target.value)} className={control}>
               <option value="">ไม่ระบุ</option>
@@ -316,7 +319,7 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
               ))}
             </select>
           </div>
-          <button type="button" disabled={busy} onClick={() => run("link_project_document", { p_id: doc.id, p_quotation_id: linkTo || null })} className={btnPrimary}>
+          <button type="button" disabled={busy} onClick={() => run("link_project_document", { p_id: doc.id, p_quotation_id: linkTo || null })} className={btnP}>
             บันทึก
           </button>
         </div>
@@ -342,7 +345,7 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
             >
               ยืนยันเก็บถาวร
             </button>
-            <button type="button" onClick={() => setMode(null)} className={btnSecondary}>ไม่เก็บ</button>
+            <button type="button" onClick={() => setMode(null)} className={btnS}>ไม่เก็บ</button>
           </div>
         </div>
       )}
