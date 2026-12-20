@@ -17,10 +17,10 @@ import { btnPrimary, btnSecondary } from "../../../../ui";
 export type ImportTarget = { baseId: string | null; label: string; blocked: string | null };
 
 const control =
-  "h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] disabled:bg-[#f7f9fb] disabled:text-muted";
-const label = "text-[13px] font-semibold text-ink";
-const section = "rounded-[14px] border border-line bg-white p-4 sm:p-5";
-const stepTitle = "mb-1 text-base font-bold text-ink";
+  "h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] disabled:bg-[#f7f9fb] disabled:text-muted";
+const label = "text-[13px] font-semibold text-ink md:text-xs";
+const section = "rounded-[14px] border border-line bg-white p-4";
+const stepTitle = "mb-0.5 text-base font-bold text-ink md:text-sm";
 
 export function ImportWizard({
   projectId,
@@ -191,14 +191,14 @@ export function ImportWizard({
   if (!sheets) return <p role="status" className="rounded-[12px] border border-line bg-white p-4 text-sm text-muted">กำลังอ่านไฟล์ {doc.fileName}…</p>;
 
   return (
-    <div className="space-y-5 pb-28 md:pb-0">
+    <div className="space-y-4 pb-28 md:pb-0">
       {/* 1. sheet + header row */}
       <section className={section} aria-labelledby="step1">
         <h2 id="step1" className={stepTitle}>1. ตารางในไฟล์</h2>
-        <p className="mb-4 text-xs text-muted">{doc.fileName} · เลือกแถวที่เป็นหัวคอลัมน์ ระบบเดาให้แล้ว เปลี่ยนได้</p>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <p className="mb-3 text-xs text-muted">{doc.fileName} · เลือกแถวที่เป็นหัวคอลัมน์ ระบบเดาให้แล้ว เปลี่ยนได้</p>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {sheets.length > 1 && (
-            <div className="flex min-w-0 flex-col gap-1.5">
+            <div className="flex min-w-0 flex-col gap-1">
               <label htmlFor="imp-sheet" className={label}>ชีต</label>
               <select id="imp-sheet" value={sheetIdx} onChange={(e) => pickSheet(sheets, Number(e.target.value))} className={control}>
                 {sheets.map((s, i) => (
@@ -207,7 +207,7 @@ export function ImportWizard({
               </select>
             </div>
           )}
-          <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1 lg:col-span-2">
             <label htmlFor="imp-header" className={label}>แถวหัวคอลัมน์</label>
             <select id="imp-header" value={headerRow} onChange={(e) => pickHeader(rows, Number(e.target.value))} className={control}>
               {rows.slice(0, 30).map((r, i) => (
@@ -224,10 +224,10 @@ export function ImportWizard({
       {/* 2. mapping */}
       <section className={section} aria-labelledby="step2">
         <h2 id="step2" className={stepTitle}>2. จับคู่คอลัมน์</h2>
-        <p className="mb-4 text-xs text-muted">ไม่ต้องใช้แบบฟอร์มเดียวกันทุกไฟล์ — เลือกว่าคอลัมน์ไหนคือข้อมูลอะไร (* จำเป็น)</p>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <p className="mb-3 text-xs text-muted">ไม่ต้องใช้แบบฟอร์มเดียวกันทุกไฟล์ — เลือกว่าคอลัมน์ไหนคือข้อมูลอะไร (* จำเป็น)</p>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {FIELDS.map((f) => (
-            <div key={f.key} className="flex min-w-0 flex-col gap-1.5">
+            <div key={f.key} className="flex min-w-0 flex-col gap-1">
               <label htmlFor={`map-${f.key}`} className={label}>
                 {f.label}
                 {f.required && " *"}
@@ -320,9 +320,9 @@ export function ImportWizard({
       {/* 4. where it goes */}
       <section className={section} aria-labelledby="step4">
         <h2 id="step4" className={stepTitle}>4. บันทึกเป็นฉบับร่าง</h2>
-        <p className="mb-4 text-xs text-muted">ยังไม่นับเป็นมูลค่างานจนกว่าจะกด &ldquo;ลูกค้ายืนยันฉบับนี้&rdquo; ในหน้าถัดไป</p>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
+        <p className="mb-3 text-xs text-muted">ยังไม่นับเป็นมูลค่างานจนกว่าจะกด &ldquo;ลูกค้ายืนยันฉบับนี้&rdquo; ในหน้าถัดไป</p>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-1 sm:col-span-2">
             <label htmlFor="imp-target" className={label}>นำเข้าเป็น</label>
             <select id="imp-target" value={target} onChange={(e) => setTarget(e.target.value)} className={control}>
               <option value="new">ชุดใบเสนอราคาใหม่</option>
@@ -336,11 +336,11 @@ export function ImportWizard({
           </div>
           {target === "new" ? (
             <>
-              <div className="flex min-w-0 flex-col gap-1.5">
+              <div className="flex min-w-0 flex-col gap-1">
                 <label htmlFor="imp-series" className={label}>ชื่อชุดใบเสนอราคา *</label>
                 <input id="imp-series" value={seriesName} onChange={(e) => setSeriesName(e.target.value)} className={control} />
               </div>
-              <div className="flex min-w-0 flex-col gap-1.5">
+              <div className="flex min-w-0 flex-col gap-1">
                 <label htmlFor="imp-docno" className={label}>เลขที่เอกสาร *</label>
                 <input id="imp-docno" value={docNo} onChange={(e) => setDocNo(e.target.value)} placeholder="เช่น QT-2569-001" className={control} />
               </div>
@@ -348,7 +348,7 @@ export function ImportWizard({
           ) : (
             <p className="text-sm text-muted sm:col-span-2">ใช้เลขที่เอกสารเดิมของชุด และสร้างเป็น Rev. ถัดไป — ฉบับที่ยืนยันอยู่ยังนับมูลค่าเหมือนเดิมจนกว่าจะยืนยันฉบับใหม่</p>
           )}
-          <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="imp-vat-mode" className={label}>ราคาในไฟล์</label>
             <select id="imp-vat-mode" value={vatMode} onChange={(e) => setVatMode(e.target.value as VatMode)} className={control}>
               {(Object.keys(VAT_MODE_LABEL) as VatMode[]).map((m) => (
@@ -356,7 +356,7 @@ export function ImportWizard({
               ))}
             </select>
           </div>
-          <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="imp-vat-rate" className={label}>อัตรา VAT (%)</label>
             <input
               id="imp-vat-rate"
@@ -369,7 +369,7 @@ export function ImportWizard({
             />
             {!totals.vatValid && <p className="text-sm text-[#b2433d]">อัตรา VAT ต้องเป็นตัวเลข 0–100</p>}
           </div>
-          <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="imp-discount" className={label}>ส่วนลดท้ายเอกสาร (บาท)</label>
             <input id="imp-discount" inputMode="decimal" value={docDiscount} onChange={(e) => setDocDiscount(e.target.value)} placeholder="0" className={control} />
           </div>
