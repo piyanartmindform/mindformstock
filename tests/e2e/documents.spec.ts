@@ -149,7 +149,7 @@ test("admin: Excel -> draft quotation with column mapping, then CSV -> next revi
 
   // only spreadsheets offer the import
   await docItem(page, "quote-th.xlsx").getByRole("link", { name: "นำเข้าเป็นใบเสนอราคา" }).click();
-  await expect(page.getByRole("heading", { name: "นำเข้าใบเสนอราคาจากไฟล์" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "นำเข้าใบเสนอราคาขายจากไฟล์" })).toBeVisible();
 
   // guessed: sheet 1, header row 4, Thai column names mapped
   await expect(page.getByLabel("ชีต")).toHaveValue("0");

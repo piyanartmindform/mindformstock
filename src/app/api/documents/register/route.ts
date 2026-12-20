@@ -27,6 +27,8 @@ export async function POST(req: NextRequest) {
     return fail("ข้อมูลไฟล์ไม่ถูกต้อง", 400);
   if (b.quotation_id != null && !UUID.test(b.quotation_id)) return fail("ข้อมูลไฟล์ไม่ถูกต้อง", 400);
 
+  const docType = b.doc_type === "other" || b.doc_type === "supplier_quote" ? b.doc_type : "sales_quote";
+
   const path = storagePath(b.project_id, sha, ext);
   const { data: blob, error: dlError } = await supabase.storage.from(DOCS_BUCKET).download(path);
   if (dlError || !blob) return fail("ยังไม่พบไฟล์ในที่จัดเก็บ กรุณาอัปโหลดใหม่", 404);
@@ -44,8 +46,9 @@ export async function POST(req: NextRequest) {
     p_mime_type: b.mime_type,
     p_size_bytes: size,
     p_sha256: sha,
-    p_doc_type: b.doc_type === "other" ? "other" : "sales_quote",
-    p_quotation_id: b.quotation_id ?? null,
+    p_doc_type: docType,
+    // a supplier quotation is a cost: never filed under a sales quotation (the database refuses it too)
+    p_quotation_id: docType === "supplier_quote" ? null : (b.quotation_id ?? null),
     p_note: typeof b.note === "string" ? b.note : null,
   });
   if (error) return fail(friendlyDbError(error), 400);

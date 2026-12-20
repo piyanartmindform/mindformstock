@@ -1,7 +1,9 @@
 "use client";
 
 // Documents tab (admin only): keep the original files of a project in private storage, open them with a
-// short-lived link, link them to a quotation, archive instead of delete, and start an Excel/CSV import.
+// short-lived link, link them to a quotation, archive instead of delete, and start an import: Excel/CSV directly,
+// PDF/photo after "read" (Phase 2C: mock reader only). A supplier quotation (cost) imports as a supplier price,
+// never as a sales quotation.
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -11,7 +13,9 @@ import {
   ACCEPT_ATTR,
   ACCEPT_LABEL,
   DOCS_BUCKET,
+  AI_READABLE,
   DOC_KIND_LABEL,
+  DOC_TYPE_HINT,
   DOC_TYPE_LABEL,
   IMPORTABLE,
   checkFile,
@@ -38,6 +42,7 @@ export type DocRow = {
   note: string | null;
   storage_path: string;
   quotation: { doc_no: string; revision_no: number } | null;
+  supplier_quotes: { id: string; supplier_name: string; doc_no: string | null; status: string }[] | null;
 };
 export type QuoteOption = { id: string; label: string };
 
@@ -54,11 +59,13 @@ export function ProjectDocuments({
   docs,
   quotes,
   people,
+  aiEnabled,
 }: {
   projectId: string;
   docs: DocRow[];
   quotes: QuoteOption[];
   people: Record<string, string>;
+  aiEnabled: boolean;
 }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
@@ -112,7 +119,7 @@ export function ProjectDocuments({
         size_bytes: file.size,
         sha256: sha,
         doc_type: docType,
-        quotation_id: quoteId || null,
+        quotation_id: docType === "supplier_quote" ? null : quoteId || null,
         note: note.trim() || null,
       }),
     });
@@ -161,21 +168,24 @@ export function ProjectDocuments({
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="doc-type" className={label}>ประเภทเอกสาร</label>
-            <select id="doc-type" value={docType} onChange={(e) => setDocType(e.target.value as DocType)} className={control}>
+            <select id="doc-type" value={docType} onChange={(e) => setDocType(e.target.value as DocType)} className={control} aria-describedby="doc-type-hint">
               {(Object.keys(DOC_TYPE_LABEL) as DocType[]).map((t) => (
                 <option key={t} value={t}>{DOC_TYPE_LABEL[t]}</option>
               ))}
             </select>
+            <p id="doc-type-hint" className="text-xs text-muted">{DOC_TYPE_HINT[docType]}</p>
           </div>
-          <div className="flex min-w-0 flex-col gap-1">
-            <label htmlFor="doc-quote" className={label}>เกี่ยวกับใบเสนอราคา</label>
-            <select id="doc-quote" value={quoteId} onChange={(e) => setQuoteId(e.target.value)} className={control}>
-              <option value="">ไม่ระบุ</option>
-              {quotes.map((q) => (
-                <option key={q.id} value={q.id}>{q.label}</option>
-              ))}
-            </select>
-          </div>
+          {docType !== "supplier_quote" && (
+            <div className="flex min-w-0 flex-col gap-1">
+              <label htmlFor="doc-quote" className={label}>เกี่ยวกับใบเสนอราคาขาย</label>
+              <select id="doc-quote" value={quoteId} onChange={(e) => setQuoteId(e.target.value)} className={control}>
+                <option value="">ไม่ระบุ</option>
+                {quotes.map((q) => (
+                  <option key={q.id} value={q.id}>{q.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="flex min-w-0 flex-col gap-1 sm:col-span-2 lg:col-span-1">
             <label htmlFor="doc-note" className={label}>หมายเหตุ</label>
             <input id="doc-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="เช่น ฉบับที่ลูกค้าเซ็นแล้ว" className={control} />
@@ -217,12 +227,12 @@ export function ProjectDocuments({
       {active.length === 0 ? (
         <div className="px-3 py-8 text-center text-sm text-muted">
           <p className="font-medium text-ink">ยังไม่มีเอกสารในโปรเจกต์นี้</p>
-          <p className="mt-1">อัปโหลดใบเสนอราคา แบบ หรือรูปหน้างานไว้ที่นี่ ไฟล์ Excel/CSV นำเข้าเป็นใบเสนอราคาได้</p>
+          <p className="mt-1">อัปโหลดใบเสนอราคาขาย ใบเสนอราคาจาก Supplier แบบ หรือรูปหน้างานไว้ที่นี่ ไฟล์ Excel/CSV นำเข้าได้ทันที</p>
         </div>
       ) : (
         <ul className="space-y-2.5" aria-label="เอกสารของโปรเจกต์">
           {active.map((d) => (
-            <DocItem key={`${d.id}-${d.quotation_id}`} doc={d} projectId={projectId} quotes={quotes} people={people} />
+            <DocItem key={`${d.id}-${d.quotation_id}-${d.doc_type}`} doc={d} projectId={projectId} quotes={quotes} people={people} aiEnabled={aiEnabled} />
           ))}
         </ul>
       )}
@@ -234,7 +244,7 @@ export function ProjectDocuments({
           </summary>
           <ul className="space-y-3 px-4 pb-4">
             {archived.map((d) => (
-              <DocItem key={d.id} doc={d} projectId={projectId} quotes={quotes} people={people} />
+              <DocItem key={d.id} doc={d} projectId={projectId} quotes={quotes} people={people} aiEnabled={aiEnabled} />
             ))}
           </ul>
         </details>
@@ -243,14 +253,30 @@ export function ProjectDocuments({
   );
 }
 
-function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: string; quotes: QuoteOption[]; people: Record<string, string> }) {
+function DocItem({
+  doc,
+  projectId,
+  quotes,
+  people,
+  aiEnabled,
+}: {
+  doc: DocRow;
+  projectId: string;
+  quotes: QuoteOption[];
+  people: Record<string, string>;
+  aiEnabled: boolean;
+}) {
   const router = useRouter();
-  const [mode, setMode] = useState<null | "archive" | "link">(null);
+  const [mode, setMode] = useState<null | "archive" | "link" | "type">(null);
+  const [newType, setNewType] = useState<DocType>(doc.doc_type);
   const [reason, setReason] = useState("");
   const [linkTo, setLinkTo] = useState(doc.quotation_id ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const isArchived = !!doc.archived_at;
+  const isSupplier = doc.doc_type === "supplier_quote";
+  const importHref = `/projects/${projectId}/documents/${doc.id}/import`;
+  const importLabel = isSupplier ? "นำเข้าเป็นราคา Supplier" : "นำเข้าเป็นใบเสนอราคาขาย";
 
   async function run(fn: string, args: Record<string, unknown>) {
     setBusy(true);
@@ -268,6 +294,7 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <StatusPill tone={doc.file_kind === "xlsx" || doc.file_kind === "csv" ? "info" : "gray"}>{DOC_KIND_LABEL[doc.file_kind]}</StatusPill>
+            {isSupplier && <StatusPill tone="warning">ต้นทุน · Supplier</StatusPill>}
             <p className="min-w-0 break-all font-semibold text-ink">{doc.file_name}</p>
           </div>
           <p className="mt-1 text-sm text-muted">
@@ -282,6 +309,16 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
               </Link>
             </p>
           )}
+          {(doc.supplier_quotes ?? []).map((sq) => (
+            <p key={sq.id} className="mt-1 text-sm">
+              ราคา Supplier:{" "}
+              <Link href={`/projects/${projectId}/supplier-quotes/${sq.id}`} className="font-semibold text-[#1676a8] hover:underline">
+                {sq.supplier_name}
+                {sq.doc_no ? ` · ${sq.doc_no}` : ""}
+              </Link>
+              {sq.status === "void" && <span className="text-muted"> (ยกเลิก)</span>}
+            </p>
+          ))}
           {doc.note && <p className="mt-1 text-sm text-ink">{doc.note}</p>}
           {isArchived && (
             <p className="mt-1 text-sm text-[#8e2f2a]">
@@ -292,12 +329,20 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
         <div className="flex flex-wrap gap-2 xl:shrink-0 xl:justify-end">
           <OpenDocumentButton path={doc.storage_path} className={btnSecondary} label={`เปิดไฟล์ ${doc.file_name}`} />
           {!isArchived && IMPORTABLE.includes(doc.file_kind) && (
-            <Link href={`/projects/${projectId}/documents/${doc.id}/import`} className={btnPrimary}>นำเข้าเป็นใบเสนอราคา</Link>
+            <Link href={importHref} className={btnPrimary}>{importLabel}</Link>
+          )}
+          {!isArchived && AI_READABLE.includes(doc.file_kind) && aiEnabled && (
+            <Link href={importHref} className={btnPrimary}>อ่านข้อมูลเพื่อนำเข้า</Link>
           )}
           {!isArchived && (
             <>
-              <button type="button" onClick={() => setMode(mode === "link" ? null : "link")} className={btnSecondary} aria-expanded={mode === "link"}>
-                ผูกใบเสนอราคา
+              {!isSupplier && (
+                <button type="button" onClick={() => setMode(mode === "link" ? null : "link")} className={btnSecondary} aria-expanded={mode === "link"}>
+                  ผูกใบเสนอราคาขาย
+                </button>
+              )}
+              <button type="button" onClick={() => setMode(mode === "type" ? null : "type")} className={btnSecondary} aria-expanded={mode === "type"}>
+                เปลี่ยนประเภท
               </button>
               <button type="button" onClick={() => setMode(mode === "archive" ? null : "archive")} className={btnSecondary} aria-expanded={mode === "archive"}>
                 เก็บถาวร
@@ -311,6 +356,9 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
           )}
         </div>
       </div>
+      {AI_READABLE.includes(doc.file_kind) && !isArchived && !aiEnabled && (
+        <p className="mt-2 text-xs text-muted">อ่านข้อมูลจาก PDF/รูปอัตโนมัติ: ยังไม่เปิดใช้ (รออนุมัติ) — ตอนนี้เก็บไฟล์ไว้ดูประกอบได้</p>
+      )}
       {doc.file_kind === "json" && !isArchived && (
         <p className="mt-2 text-xs text-muted">นำเข้า JSON จะเปิดใช้เมื่อได้ไฟล์ตัวอย่างจาก Quotation Builder — ตอนนี้เก็บไฟล์ไว้ก่อน</p>
       )}
@@ -327,6 +375,28 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
             </select>
           </div>
           <button type="button" disabled={busy} onClick={() => run("link_project_document", { p_id: doc.id, p_quotation_id: linkTo || null })} className={btnPrimary}>
+            บันทึก
+          </button>
+        </div>
+      )}
+
+      {mode === "type" && (
+        <div className="mt-3 flex flex-col gap-2 rounded-[10px] bg-[#f7f9fb] p-3 sm:flex-row sm:items-end">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <label htmlFor={`type-${doc.id}`} className={label}>ประเภทเอกสาร</label>
+            <select id={`type-${doc.id}`} value={newType} onChange={(e) => setNewType(e.target.value as DocType)} className={control}>
+              {(Object.keys(DOC_TYPE_LABEL) as DocType[]).map((t) => (
+                <option key={t} value={t}>{DOC_TYPE_LABEL[t]}</option>
+              ))}
+            </select>
+            <p className="text-xs text-muted">{DOC_TYPE_HINT[newType]} · เปลี่ยนได้เฉพาะเอกสารที่ยังไม่เคยนำเข้าหรือผูกใบเสนอราคา</p>
+          </div>
+          <button
+            type="button"
+            disabled={busy || newType === doc.doc_type}
+            onClick={() => run("set_project_document_type", { p_id: doc.id, p_doc_type: newType })}
+            className={btnPrimary}
+          >
             บันทึก
           </button>
         </div>

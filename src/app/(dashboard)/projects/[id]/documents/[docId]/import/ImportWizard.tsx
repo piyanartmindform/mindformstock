@@ -1,14 +1,18 @@
 "use client";
 
-// Excel/CSV -> DRAFT quotation. Everything happens in the browser until "สร้างฉบับร่าง": read the file, pick the
-// sheet and header row, map columns (suggested, never forced), review every row, then the database creates the
-// draft with its own validation and totals (import_quotation_from_document).
+// Excel/CSV (or a PDF/photo reader result) -> DRAFT. Everything happens in the browser until "สร้างฉบับร่าง": read
+// the file, pick the sheet and header row, map columns (suggested, never forced), review every row, then the database
+// creates the draft with its own validation and totals. A reader result is turned into the same kind of table, so it
+// gets the same review. purpose "sales" -> sales quotation (import_quotation_from_document); "supplier" -> supplier
+// price, a cost that never counts as sales value (import_supplier_quote_from_document).
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { friendlyDbError } from "@/lib/projects";
-import { DOCS_BUCKET } from "@/lib/documents";
+import { DOCS_BUCKET, type DocKind } from "@/lib/documents";
+import { aiResultToRows, type AiResult } from "@/lib/aiExtract";
+import { CURRENCIES, formatMoney, isCurrency } from "@/lib/supplierQuotes";
 import { readSpreadsheet, SheetError, type Sheet } from "@/lib/sheet";
 import {
   FIELDS,
@@ -28,6 +32,7 @@ import { VAT_MODE_LABEL, formatBaht, formatQty, lineTotal, previewTotals, scaled
 import { btnPrimary, btnSecondary } from "../../../../ui";
 
 export type ImportTarget = { baseId: string | null; label: string; blocked: string | null };
+export type ImportPurpose = "sales" | "supplier";
 
 const control =
   "h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] disabled:bg-[#f7f9fb] disabled:text-muted";
@@ -38,12 +43,18 @@ const stepTitle = "mb-0.5 text-base font-bold text-ink md:text-sm";
 export function ImportWizard({
   projectId,
   doc,
+  purpose,
+  ai,
   targets,
+  supplierNames,
   cancelHref,
 }: {
   projectId: string;
-  doc: { id: string; fileName: string; kind: "xlsx" | "csv"; path: string };
+  doc: { id: string; fileName: string; kind: DocKind; path: string };
+  purpose: ImportPurpose;
+  ai: { extractionId: string; model: string; result: AiResult } | null; // set for a PDF/photo reader result
   targets: ImportTarget[];
+  supplierNames: string[];
   cancelHref: string;
 }) {
   const router = useRouter();
@@ -55,9 +66,14 @@ export function ImportWizard({
   const [excluded, setExcluded] = useState<Set<number>>(new Set());
   const [target, setTarget] = useState<string>("new"); // "new" or a base quotation id
   const [seriesName, setSeriesName] = useState(doc.fileName.replace(/\.[^.]+$/, "").slice(0, 80));
-  const [docNo, setDocNo] = useState("");
-  const [vatMode, setVatMode] = useState<VatMode>("exclusive");
-  const [vatRate, setVatRate] = useState("7");
+  const aiHeader = ai?.result.header ?? {};
+  const isSupplier = purpose === "supplier";
+  const [docNo, setDocNo] = useState(aiHeader.doc_no ?? "");
+  const [supplierName, setSupplierName] = useState(aiHeader.supplier_name ?? "");
+  const [docDate, setDocDate] = useState(/^\d{4}-\d{2}-\d{2}$/.test(aiHeader.doc_date ?? "") ? aiHeader.doc_date! : "");
+  const [currency, setCurrency] = useState(isCurrency(aiHeader.currency ?? "") ? aiHeader.currency! : "THB");
+  const [vatMode, setVatMode] = useState<VatMode>(aiHeader.vat_mode ?? (isSupplier ? "none" : "exclusive"));
+  const [vatRate, setVatRate] = useState(aiHeader.vat_rate && aiHeader.vat_mode !== "none" ? aiHeader.vat_rate : "7");
   const [docDiscount, setDocDiscount] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -66,15 +82,26 @@ export function ImportWizard({
   const [srcTotals, setSrcTotals] = useState<Record<TotalKey, string>>({ subtotal: "", vat: "", total: "" });
   const [ackMismatch, setAckMismatch] = useState(false);
 
-  // 1) read the stored file
+  // money in the document's currency: a supplier price is shown as quoted, never converted
+  const money = (n: number | string) => (isSupplier ? formatMoney(n, currency) : formatBaht(n));
+
+  // 1) read the stored file (or take the reader result as a ready-made table)
   useEffect(() => {
     let cancelled = false;
+    if (ai) {
+      const rows = aiResultToRows(ai.result);
+      setSheets([{ name: "ผลการอ่าน", rows, notes: [] }]);
+      setSheetIdx(0);
+      setHeaderRow(0);
+      setMapping(suggestMapping(rows[0]));
+      return;
+    }
     (async () => {
       const { data, error } = await createClient().storage.from(DOCS_BUCKET).download(doc.path);
       if (cancelled) return;
       if (error || !data) return setLoadError(`เปิดไฟล์ไม่สำเร็จ: ${error?.message ?? "ไม่พบไฟล์"}`);
       try {
-        const read = await readSpreadsheet(doc.kind, await data.arrayBuffer());
+        const read = await readSpreadsheet(doc.kind as "xlsx" | "csv", await data.arrayBuffer());
         if (cancelled) return;
         const first = Math.max(0, read.findIndex((s) => s.rows.length > 0));
         const h = suggestHeaderRow(read[first]?.rows ?? []);
@@ -89,7 +116,7 @@ export function ImportWizard({
     return () => {
       cancelled = true;
     };
-  }, [doc.path, doc.kind]);
+  }, [doc.path, doc.kind, ai]);
 
   function pickSheet(all: Sheet[], i: number) {
     setSheetIdx(i);
@@ -151,7 +178,10 @@ export function ImportWizard({
   function validate(): string {
     if (!mappingOk) return "กรุณาเลือกคอลัมน์ รายละเอียด และ ราคาต่อหน่วย";
     if (!items.length) return "ไม่มีรายการที่นำเข้าได้ — ตรวจแถวหัวตารางและการจับคู่คอลัมน์";
-    if (target === "new") {
+    if (isSupplier) {
+      if (!supplierName.trim()) return "กรุณากรอกชื่อ Supplier";
+      if (!isCurrency(currency)) return "สกุลเงินต้องเป็นรหัส 3 ตัวอักษร เช่น THB, USD, CNY";
+    } else if (target === "new") {
       if (!seriesName.trim()) return "กรุณาตั้งชื่อชุดใบเสนอราคา";
       if (!docNo.trim()) return "กรุณากรอกเลขที่เอกสาร";
     } else if (!chosen || chosen.blocked) return chosen?.blocked ?? "กรุณาเลือกชุดใบเสนอราคา";
@@ -176,20 +206,13 @@ export function ImportWizard({
       (Object.keys(mapping) as FieldKey[]).map((k) => [k, `${colName(mapping[k]!)}${header[mapping[k]!] ? ` (${header[mapping[k]!]})` : ""}`])
     );
     const warnings = [
+      ...(ai?.result.mock ? ["ข้อมูลจำลอง (Mock) — ไม่ได้อ่านจากไฟล์จริง ใช้ทดสอบขั้นตอนเท่านั้น"] : []),
       ...included.filter((r) => r.note).map((r) => `แถว ${r.rowNo}: ${r.note}`),
       ...skipped.filter((r) => r.kind === "invalid").map((r) => `แถว ${r.rowNo}: ${r.note} — ไม่นำเข้า`),
       ...parsed.filter((r) => r.item && excluded.has(r.rowNo)).map((r) => `แถว ${r.rowNo}: ผู้ใช้เลือกไม่นำเข้า`),
     ];
-    const { data, error: rpcError } = await createClient().rpc("import_quotation_from_document", {
+    const common = {
       p_document_id: doc.id,
-      p_base_quotation_id: target === "new" ? null : target,
-      p_series_name: target === "new" ? seriesName.trim() : null,
-      p_header: {
-        doc_no: target === "new" ? docNo.trim() : "",
-        vat_mode: vatMode,
-        vat_rate: vatMode === "none" ? "0" : dec(vatRate, 2),
-        discount_amount: dec(docDiscount, 2),
-      },
       p_items: items.map((it) => ({
         item_code: it.item_code,
         description: it.description,
@@ -199,27 +222,45 @@ export function ImportWizard({
         unit_price: dec(it.unit_price, 2),
         discount_amount: dec(it.discount_amount, 2),
       })),
-      p_source: {
-        file_name: doc.fileName,
-        sheet: sheets?.[sheetIdx]?.name,
-        header_row: headerRow + 1,
-        mapping: mapped,
-        rows_read: parsed.length,
-        rows_imported: items.length,
-      },
+      p_source: ai
+        ? { file_name: doc.fileName, reader: ai.model, mock: !!ai.result.mock, rows_read: parsed.length, rows_imported: items.length }
+        : {
+            file_name: doc.fileName,
+            sheet: sheets?.[sheetIdx]?.name,
+            header_row: headerRow + 1,
+            mapping: mapped,
+            rows_read: parsed.length,
+            rows_imported: items.length,
+          },
       p_warnings: warnings,
       // the database recomputes the totals itself, compares them with these and keeps the result for later review
       p_document_totals: Object.fromEntries(checks.filter((c) => c.doc !== null).map((c) => [c.key, scaledToString(c.doc!, 2)])),
       p_request_id: requestId,
-    });
-    const qid = (data as { quotation_id?: string } | null)?.quotation_id;
-    if (rpcError || !qid) {
+      p_extraction_id: ai?.extractionId ?? null,
+    };
+    const vat = { vat_mode: vatMode, vat_rate: vatMode === "none" ? "0" : dec(vatRate, 2), discount_amount: dec(docDiscount, 2) };
+    const { data, error: rpcError } = isSupplier
+      ? await createClient().rpc("import_supplier_quote_from_document", {
+          ...common,
+          p_header: { supplier_name: supplierName.trim(), doc_no: docNo.trim(), doc_date: docDate || null, currency, ...vat },
+        })
+      : await createClient().rpc("import_quotation_from_document", {
+          ...common,
+          p_base_quotation_id: target === "new" ? null : target,
+          p_series_name: target === "new" ? seriesName.trim() : null,
+          p_header: { doc_no: target === "new" ? docNo.trim() : "", ...vat },
+        });
+    const result = data as { quotation_id?: string; supplier_quote_id?: string } | null;
+    const id = isSupplier ? result?.supplier_quote_id : result?.quotation_id;
+    if (rpcError || !id) {
       setSaving(false);
       setError(rpcError ? friendlyDbError(rpcError) : "นำเข้าไม่สำเร็จ");
       return;
     }
-    router.push(`/projects/${projectId}/quotes/${qid}?imported=1`);
+    router.push(isSupplier ? `/projects/${projectId}/supplier-quotes/${id}?imported=1` : `/projects/${projectId}/quotes/${id}?imported=1`);
   }
+
+  let step = 0; // steps are numbered as shown (a reader result has no sheet/column steps)
 
   if (loadError)
     return (
@@ -231,12 +272,28 @@ export function ImportWizard({
       </div>
     );
   if (!sheets) return <p role="status" className="rounded-[12px] border border-line bg-white p-4 text-sm text-muted">กำลังอ่านไฟล์ {doc.fileName}…</p>;
+  const currencyChoices = CURRENCIES.includes(currency) ? CURRENCIES : [currency, ...CURRENCIES];
 
   return (
     <div className="space-y-4 pb-28 md:pb-0">
+      {ai && (
+        <section className={section} aria-labelledby="step-read" data-testid="ai-result">
+          <h2 id="step-read" className={stepTitle}>{++step}. ผลการอ่านเอกสาร</h2>
+          <p className="text-xs text-muted">{doc.fileName} · อ่านได้ {ai.result.items.length} รายการ · ตัวอ่าน: {ai.model}</p>
+          {ai.result.mock && (
+            <p className="mt-3 rounded-[9px] border border-[#f1d9a6] bg-[#fff8e8] px-3 py-2 text-sm text-[#6b4a07]">
+              <span className="font-semibold">ข้อมูลจำลอง (Mock)</span> — ไม่ได้อ่านจากไฟล์จริง ยังไม่ได้เปิดใช้ AI ใช้ทดสอบขั้นตอนตรวจและนำเข้าเท่านั้น
+            </p>
+          )}
+          <p className="mt-2 text-xs text-muted">ตรวจทุกแถวกับเอกสารจริงก่อนบันทึก ผลการอ่านอาจผิดได้</p>
+        </section>
+      )}
+
+      {!ai && (
+      <>
       {/* 1. sheet + header row */}
       <section className={section} aria-labelledby="step1">
-        <h2 id="step1" className={stepTitle}>1. ตารางในไฟล์</h2>
+        <h2 id="step1" className={stepTitle}>{++step}. ตารางในไฟล์</h2>
         <p className="mb-3 text-xs text-muted">{doc.fileName} · เลือกแถวที่เป็นหัวคอลัมน์ ระบบเดาให้แล้ว เปลี่ยนได้</p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {sheets.length > 1 && (
@@ -272,7 +329,7 @@ export function ImportWizard({
 
       {/* 2. mapping */}
       <section className={section} aria-labelledby="step2">
-        <h2 id="step2" className={stepTitle}>2. จับคู่คอลัมน์</h2>
+        <h2 id="step2" className={stepTitle}>{++step}. จับคู่คอลัมน์</h2>
         <p className="mb-3 text-xs text-muted">ไม่ต้องใช้แบบฟอร์มเดียวกันทุกไฟล์ — เลือกว่าคอลัมน์ไหนคือข้อมูลอะไร (* จำเป็น)</p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {FIELDS.map((f) => (
@@ -292,11 +349,13 @@ export function ImportWizard({
           ))}
         </div>
       </section>
+      </>
+      )}
 
       {/* 3. review rows */}
       <section className={section} aria-labelledby="step3">
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="step3" className={stepTitle}>3. ตรวจรายการ</h2>
+          <h2 id="step3" className={stepTitle}>{++step}. ตรวจรายการ</h2>
           {mappingOk && (
             <p className="text-sm text-muted" data-testid="import-summary">
               นำเข้า {items.length} รายการ · ข้าม {skipped.length + excluded.size} แถว
@@ -345,10 +404,10 @@ export function ImportWizard({
                       </p>
                       {r.item && (
                         <p className="shrink-0 text-sm tabular-nums text-ink">
-                          {formatQty(r.item.quantity)} {r.item.unit} × {formatBaht(Number(r.item.unit_price))}
-                          {r.item.discount_amount && Number(r.item.discount_amount) > 0 ? ` − ${formatBaht(Number(r.item.discount_amount))}` : ""}
+                          {formatQty(r.item.quantity)} {r.item.unit} × {money(Number(r.item.unit_price))}
+                          {r.item.discount_amount && Number(r.item.discount_amount) > 0 ? ` − ${money(Number(r.item.discount_amount))}` : ""}
                           {" = "}
-                          <span className="font-semibold">{formatBaht(lineTotal(r.item))}</span>
+                          <span className="font-semibold">{money(lineTotal(r.item))}</span>
                         </p>
                       )}
                     </div>
@@ -368,9 +427,45 @@ export function ImportWizard({
 
       {/* 4. where it goes */}
       <section className={section} aria-labelledby="step4">
-        <h2 id="step4" className={stepTitle}>4. บันทึกเป็นฉบับร่าง</h2>
-        <p className="mb-3 text-xs text-muted">ยังไม่นับเป็นมูลค่างานจนกว่าจะกด &ldquo;ลูกค้ายืนยันฉบับนี้&rdquo; ในหน้าถัดไป</p>
+        <h2 id="step4" className={stepTitle}>{++step}. {isSupplier ? "บันทึกเป็นราคา Supplier (ฉบับร่าง)" : "บันทึกเป็นฉบับร่าง"}</h2>
+        <p className="mb-3 text-xs text-muted">
+          {isSupplier
+            ? "ต้นทุนจาก Supplier — ไม่นับรวมในมูลค่างานขาย ตรวจกับเอกสารแล้วกด “ตรวจแล้ว บันทึกราคา” ในหน้าถัดไป"
+            : "ยังไม่นับเป็นมูลค่างานจนกว่าจะกด “ลูกค้ายืนยันฉบับนี้” ในหน้าถัดไป"}
+        </p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {isSupplier ? (
+            <>
+              <div className="flex min-w-0 flex-col gap-1">
+                <label htmlFor="imp-supplier" className={label}>ชื่อ Supplier *</label>
+                <input id="imp-supplier" list="supplier-names" value={supplierName} onChange={(e) => setSupplierName(e.target.value)} autoComplete="off" className={control} />
+                <datalist id="supplier-names">
+                  {supplierNames.map((n) => (
+                    <option key={n} value={n} />
+                  ))}
+                </datalist>
+                <p className="text-xs text-muted">พิมพ์ชื่อใหม่ได้ หรือเลือกจากชื่อที่เคยใช้</p>
+              </div>
+              <div className="flex min-w-0 flex-col gap-1">
+                <label htmlFor="imp-docno" className={label}>เลขที่เอกสารของ Supplier</label>
+                <input id="imp-docno" value={docNo} onChange={(e) => setDocNo(e.target.value)} placeholder="เช่น PI-2026-001 (ถ้ามี)" className={control} />
+              </div>
+              <div className="flex min-w-0 flex-col gap-1">
+                <label htmlFor="imp-docdate" className={label}>วันที่เอกสาร</label>
+                <input id="imp-docdate" type="date" value={docDate} onChange={(e) => setDocDate(e.target.value)} className={control} />
+              </div>
+              <div className="flex min-w-0 flex-col gap-1">
+                <label htmlFor="imp-currency" className={label}>สกุลเงิน</label>
+                <select id="imp-currency" value={currency} onChange={(e) => setCurrency(e.target.value)} className={control}>
+                  {currencyChoices.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted">เก็บตามที่ Supplier เสนอ ไม่แปลงค่าเงิน</p>
+              </div>
+            </>
+          ) : (
+          <>
           <div className="flex min-w-0 flex-col gap-1 sm:col-span-2">
             <label htmlFor="imp-target" className={label}>นำเข้าเป็น</label>
             <select id="imp-target" value={target} onChange={(e) => setTarget(e.target.value)} className={control}>
@@ -397,6 +492,8 @@ export function ImportWizard({
           ) : (
             <p className="text-sm text-muted sm:col-span-2">ใช้เลขที่เอกสารเดิมของชุด และสร้างเป็น Rev. ถัดไป — ฉบับที่ยืนยันอยู่ยังนับมูลค่าเหมือนเดิมจนกว่าจะยืนยันฉบับใหม่</p>
           )}
+          </>
+          )}
           <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="imp-vat-mode" className={label}>ราคาในไฟล์</label>
             <select id="imp-vat-mode" value={vatMode} onChange={(e) => setVatMode(e.target.value as VatMode)} className={control}>
@@ -419,26 +516,26 @@ export function ImportWizard({
             {!totals.vatValid && <p className="text-sm text-[#b2433d]">อัตรา VAT ต้องเป็นตัวเลข 0–100</p>}
           </div>
           <div className="flex min-w-0 flex-col gap-1">
-            <label htmlFor="imp-discount" className={label}>ส่วนลดท้ายเอกสาร (บาท)</label>
+            <label htmlFor="imp-discount" className={label}>ส่วนลดท้ายเอกสาร ({isSupplier ? currency : "บาท"})</label>
             <input id="imp-discount" inputMode="decimal" value={docDiscount} onChange={(e) => setDocDiscount(e.target.value)} placeholder="0" className={control} />
           </div>
         </div>
         <dl className="ml-auto mt-5 max-w-sm space-y-1.5 border-t border-line pt-4 text-sm">
           <div className="flex justify-between gap-4">
             <dt className="text-muted">รวม {items.length} รายการ</dt>
-            <dd className="tabular-nums text-ink">{formatBaht(totals.gross)}</dd>
+            <dd className="tabular-nums text-ink">{money(totals.gross)}</dd>
           </div>
           <div className="flex justify-between gap-4 font-semibold">
             <dt className="text-ink">มูลค่าก่อน VAT</dt>
-            <dd className="tabular-nums text-[#137bab]">{formatBaht(totals.subtotal)}</dd>
+            <dd className="tabular-nums text-[#137bab]">{money(totals.subtotal)}</dd>
           </div>
           <div className="flex justify-between gap-4">
             <dt className="text-muted">VAT</dt>
-            <dd className="tabular-nums text-ink">{vatMode === "none" ? "ไม่มี" : totals.vatValid ? formatBaht(totals.vat) : "ตรวจอัตรา VAT"}</dd>
+            <dd className="tabular-nums text-ink">{vatMode === "none" ? "ไม่มี" : totals.vatValid ? money(totals.vat) : "ตรวจอัตรา VAT"}</dd>
           </div>
           <div className="flex justify-between gap-4 border-t border-line pt-2 text-base font-bold">
             <dt className="text-ink">ยอดรวมทั้งสิ้น</dt>
-            <dd className="tabular-nums text-ink">{formatBaht(totals.total)}</dd>
+            <dd className="tabular-nums text-ink">{money(totals.total)}</dd>
           </div>
         </dl>
 
@@ -462,7 +559,7 @@ export function ImportWizard({
                   className={control}
                 />
                 <p className="text-xs tabular-nums" data-check={c.key}>
-                  <span className="text-muted">ระบบคำนวณ {formatBaht(computed[c.key])} · </span>
+                  <span className="text-muted">ระบบคำนวณ {money(computed[c.key])} · </span>
                   {c.invalid ? (
                     <span className="font-semibold text-[#b2433d]">✕ ไม่ใช่ตัวเลข</span>
                   ) : c.diff === null ? (
@@ -472,7 +569,7 @@ export function ImportWizard({
                   ) : (
                     <span className="font-semibold text-[#b2433d]">
                       ✕ ไม่ตรง (ต่าง {c.diff > BigInt(0) ? "+" : "−"}
-                      {formatBaht(Math.abs(Number(c.diff)) / 100)})
+                      {money(Math.abs(Number(c.diff)) / 100)})
                     </span>
                   )}
                 </p>
@@ -488,7 +585,7 @@ export function ImportWizard({
           <ul className="mt-1 list-disc space-y-0.5 pl-5">
             {mismatches.map((c) => (
               <li key={c.key}>
-                {TOTAL_LABEL[c.key]}: เอกสาร {formatBaht(Number(c.doc) / 100)} · ระบบคำนวณ {formatBaht(Number(c.ours) / 100)}
+                {TOTAL_LABEL[c.key]}: เอกสาร {money(Number(c.doc) / 100)} · ระบบคำนวณ {money(Number(c.ours) / 100)}
               </li>
             ))}
           </ul>
@@ -510,7 +607,7 @@ export function ImportWizard({
         <div className="flex justify-end gap-2">
           <Link href={cancelHref} className={`${btnSecondary} hidden md:inline-flex`}>ยกเลิก</Link>
           <button type="button" onClick={submit} disabled={saving} className={`${btnPrimary} w-full md:w-auto`}>
-            {saving ? "กำลังสร้าง…" : `สร้างฉบับร่างจาก ${items.length} รายการ`}
+            {saving ? "กำลังสร้าง…" : isSupplier ? `บันทึกราคา Supplier (ฉบับร่าง) ${items.length} รายการ` : `สร้างฉบับร่างจาก ${items.length} รายการ`}
           </button>
         </div>
       </div>

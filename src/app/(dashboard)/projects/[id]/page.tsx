@@ -13,6 +13,8 @@ import {
   type ProjectStatus,
 } from "@/lib/projects";
 import { QUOTATION_STATUS_LABEL, QUOTATION_STATUS_TONE, formatBaht, type QuotationStatus } from "@/lib/quotations";
+import { SUPPLIER_QUOTE_STATUS_LABEL, SUPPLIER_QUOTE_STATUS_TONE, formatMoney, type SupplierQuoteStatus } from "@/lib/supplierQuotes";
+import { aiMode } from "@/lib/aiExtract";
 import { ProjectDocuments, type DocRow } from "./documents/ProjectDocuments";
 import { PageHeading, StatCard, Panel, PanelHead, StatusPill, EmptyState, RowTable, Row, btnPrimary, btnSecondary, linkText } from "../ui";
 
@@ -23,7 +25,8 @@ const TABS = [
   ["expected", "รายการรอส่ง"],
   ["deliveries", "รอบส่ง"],
   ["sales", "ประวัติขายออก"],
-  ["quotes", "ใบเสนอราคา"], // admin only
+  ["quotes", "ใบเสนอราคา"], // admin only (sales)
+  ["supplier", "ราคา Supplier"], // admin only (costs, never counted as sales value)
   ["documents", "เอกสาร"], // admin only
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -58,7 +61,7 @@ export default async function ProjectDetailPage({
   if (!project) notFound();
 
   const isAdmin = role === "admin";
-  const tabs = TABS.filter(([k]) => (k !== "quotes" && k !== "documents") || isAdmin);
+  const tabs = TABS.filter(([k]) => !["quotes", "supplier", "documents"].includes(k) || isAdmin);
   const tab: Tab = tabs.some(([k]) => k === searchParams.tab) ? (searchParams.tab as Tab) : "overview";
   const status = project.status as ProjectStatus;
   const isOpen = OPEN_PROJECT_STATUSES.includes(status);
@@ -96,11 +99,20 @@ export default async function ProjectDetailPage({
     ? await supabase
         .from("project_documents_mf")
         .select(
-          "id, file_name, file_kind, doc_type, size_bytes, created_at, uploaded_by, quotation_id, archived_at, archive_reason, note, storage_path, quotation:quotations_mf(doc_no, revision_no)"
+          "id, file_name, file_kind, doc_type, size_bytes, created_at, uploaded_by, quotation_id, archived_at, archive_reason, note, storage_path, quotation:quotations_mf(doc_no, revision_no), supplier_quotes:supplier_quotes_mf!supplier_quotes_mf_document_id_fkey(id, supplier_name, doc_no, status)"
         )
         .eq("project_id", project.id)
         .order("created_at", { ascending: false })
     : null;
+  // supplier prices (costs): admins only; shown in their own tab, never added to the sales value above
+  const supplierRes = isAdmin
+    ? await supabase
+          .from("supplier_quotes_mf")
+          .select("id, supplier_name, doc_no, doc_date, status, currency, total, created_at, document:project_documents_mf!supplier_quotes_mf_document_id_fkey(file_name)")
+          .eq("project_id", project.id)
+          .order("created_at", { ascending: false })
+    : null;
+  const supplierQuotes = (supplierRes?.data ?? []) as any[];
   const docs = (docsRes?.data ?? []) as unknown as DocRow[];
   const quotes = (quotesRes?.data ?? []) as any[];
   const series = groupSeries(quotes);
@@ -116,7 +128,7 @@ export default async function ProjectDetailPage({
     )?.full_name ?? null;
   const openExpected = expected.filter((e) => e.status === "open");
   const doneDeliveries = deliveries.filter((d) => DONE_DELIVERY.includes(d.status)).length;
-  const loadFailed = expectedRes.error || outsRes.error || deliveriesRes.error || quotesRes?.error || docsRes?.error;
+  const loadFailed = expectedRes.error || outsRes.error || deliveriesRes.error || quotesRes?.error || docsRes?.error || supplierRes?.error;
   const people = Object.fromEntries(
     ((directoryRes.data ?? []) as { id: string; full_name: string | null }[]).map((u) => [u.id, u.full_name ?? ""])
   );
@@ -127,6 +139,7 @@ export default async function ProjectDetailPage({
     deliveries: deliveries.length,
     sales: outsCount,
     quotes: series.length,
+    supplier: supplierQuotes.filter((x) => x.status !== "void").length,
     documents: docs.filter((d) => !d.archived_at).length,
   };
 
@@ -446,6 +459,59 @@ export default async function ProjectDetailPage({
         </Panel>
       )}
 
+      {tab === "supplier" && isAdmin && (
+        <Panel>
+          <PanelHead
+            title="ราคาจาก Supplier"
+            sub="ราคาที่ Supplier เสนอเรา (ต้นทุน) — แยกจากใบเสนอราคาขาย ไม่นับรวมในมูลค่างาน · เห็นเฉพาะ Admin"
+            action={
+              <Link href={`/projects/${project.id}?tab=documents`} className={btnSecondary}>
+                นำเข้าจากเอกสาร
+              </Link>
+            }
+          />
+          {supplierQuotes.length === 0 ? (
+            <EmptyState>
+              <p className="font-medium text-ink">ยังไม่มีราคาจาก Supplier ในโปรเจกต์นี้</p>
+              <p className="mt-1">อัปโหลดไฟล์ในแท็บ &ldquo;เอกสาร&rdquo; โดยเลือกประเภท &ldquo;ใบเสนอราคาจาก Supplier&rdquo; แล้วกดนำเข้า</p>
+            </EmptyState>
+          ) : (
+            <>
+              <ul className="space-y-3" aria-label="ราคาจาก Supplier">
+                {supplierQuotes.map((sq) => (
+                  <li key={sq.id} className="rounded-[12px] border border-line" data-supplier-quote={sq.doc_no ?? sq.id}>
+                    <Link
+                      href={`/projects/${project.id}/supplier-quotes/${sq.id}`}
+                      className="flex flex-col gap-2 p-4 hover:bg-[#f0f8fc] sm:flex-row sm:items-center sm:justify-between md:py-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold text-ink">{sq.supplier_name}</p>
+                        <p className="mt-0.5 text-sm text-muted">
+                          {[sq.doc_no ?? "ไม่มีเลขที่", sq.doc_date ? formatProjectDate(sq.doc_date) : null, sq.document?.file_name]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between gap-3 sm:justify-end">
+                        <StatusPill tone={SUPPLIER_QUOTE_STATUS_TONE[sq.status as SupplierQuoteStatus]}>
+                          {SUPPLIER_QUOTE_STATUS_LABEL[sq.status as SupplierQuoteStatus]}
+                        </StatusPill>
+                        <span className={`text-right tabular-nums ${sq.status === "void" ? "text-muted line-through" : "font-semibold text-ink"}`}>
+                          {formatMoney(sq.total, sq.currency)}
+                        </span>
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-4 border-t border-line pt-4 text-sm text-muted">
+                ยอดแสดงตามสกุลเงินที่ Supplier เสนอ ไม่แปลงค่าเงินและไม่รวมยอดข้ามสกุลเงิน · ไม่นับเป็นมูลค่างานขาย
+              </p>
+            </>
+          )}
+        </Panel>
+      )}
+
       {tab === "documents" && isAdmin && (
         <Panel>
           <PanelHead
@@ -459,6 +525,7 @@ export default async function ProjectDetailPage({
               .filter((x) => x.status !== "void")
               .map((x) => ({ id: x.id, label: `${x.series?.name ?? ""} · ${x.doc_no} Rev.${x.revision_no}` }))}
             people={people}
+            aiEnabled={aiMode() !== "off"}
           />
         </Panel>
       )}
