@@ -47,7 +47,7 @@ export default async function CostReportPage() {
       {/* Missing cost — compact, collapsed */}
       {missing.length > 0 && (
         <details className="group rounded-2xl border border-amber-300 bg-amber-50">
-          <summary className="flex items-center justify-between gap-3 min-h-[56px] px-4 cursor-pointer list-none">
+          <summary className="flex items-center justify-between gap-3 min-h-[56px] md:min-h-11 px-4 cursor-pointer list-none">
             <span className="text-sm font-semibold text-amber-900">
               ⚠️ ยังไม่มีต้นทุน {missing.length} รายการ
               <span className="block text-xs font-normal text-amber-700">มีสต็อกแต่ไม่ถูกนับในยอดรวม — แตะเพื่อดู</span>
@@ -57,7 +57,7 @@ export default async function CostReportPage() {
           <ul className="px-4 pb-3 divide-y divide-amber-200">
             {missing.map((m) => (
               <li key={m.id}>
-                <Link href={`/products/${m.id}/edit`} className="flex items-center justify-between gap-3 min-h-[48px] text-sm text-amber-950">
+                <Link href={`/products/${m.id}/edit`} className="flex items-center justify-between gap-3 min-h-[48px] md:min-h-9 text-sm text-amber-950">
                   <span className="truncate">{m.name}{m.model ? ` · ${m.model}` : ""}</span>
                   <span className="shrink-0 text-amber-700">{m.stock} {m.unit} ›</span>
                 </Link>
@@ -75,14 +75,14 @@ export default async function CostReportPage() {
           const share = totalValue > 0 ? (g.value / totalValue) * 100 : 0;
           return (
             <details key={g.category} open className="group rounded-2xl border border-gray-200 bg-white overflow-hidden">
-              <summary className="px-4 py-3 cursor-pointer list-none">
+              <summary className="px-4 py-3 md:py-2.5 cursor-pointer list-none">
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="font-semibold text-gray-900 truncate">{g.category}</p>
                     <p className="text-xs text-gray-500">{inStock.length} รายการ · {share.toFixed(0)}% ของทั้งหมด</p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <p className="text-lg font-bold text-gray-900">{baht(g.value)}</p>
+                    <p className="text-lg font-bold text-gray-900 md:text-base">{baht(g.value)}</p>
                     <Chevron />
                   </div>
                 </div>
@@ -93,14 +93,14 @@ export default async function CostReportPage() {
 
               <ul className="border-t border-gray-100 divide-y divide-gray-100">
                 {inStock.map((r) => (
-                  <li key={r.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <li key={r.id} className="flex items-center justify-between gap-3 px-4 py-3 md:py-2">
                     <div className="min-w-0">
-                      <p className="text-base text-gray-900 truncate">{r.name}</p>
-                      <p className="text-sm text-gray-500 truncate">
+                      <p className="text-base text-gray-900 truncate md:text-sm">{r.name}</p>
+                      <p className="text-sm text-gray-500 truncate md:text-xs">
                         {r.model ? `${r.model} · ` : ""}{r.stock} {r.unit} × {baht(r.cost ?? 0)}
                       </p>
                     </div>
-                    <p className="text-base font-semibold text-gray-900 shrink-0">{baht(r.value)}</p>
+                    <p className="text-base font-semibold text-gray-900 shrink-0 md:text-sm">{baht(r.value)}</p>
                   </li>
                 ))}
                 {empty.length > 0 && (
