@@ -51,25 +51,25 @@ export default async function DashboardPage() {
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Link href="/products">
-          <Card className="active:scale-95 transition-transform cursor-pointer">
-            <p className="text-sm text-gray-500">สินค้าทั้งหมด</p>
-            <p className="text-3xl font-bold text-gray-900 mt-1">{totalProducts}</p>
+          <Card className="active:scale-95 transition-transform cursor-pointer md:py-3">
+            <p className="text-sm text-gray-500 md:text-xs">สินค้าทั้งหมด</p>
+            <p className="text-3xl md:text-2xl font-bold text-gray-900 mt-1">{totalProducts}</p>
             <p className="text-xs text-gray-400">รายการ</p>
           </Card>
         </Link>
         <Link href="/products">
-          <Card className="active:scale-95 transition-transform cursor-pointer">
-            <p className="text-sm text-gray-500">จำนวนรวม</p>
-            <p className="text-3xl font-bold text-brand mt-1">{totalItems}</p>
+          <Card className="active:scale-95 transition-transform cursor-pointer md:py-3">
+            <p className="text-sm text-gray-500 md:text-xs">จำนวนรวม</p>
+            <p className="text-3xl md:text-2xl font-bold text-brand mt-1">{totalItems}</p>
             <p className="text-xs text-gray-400">ชิ้น</p>
           </Card>
         </Link>
         <Link href="/products">
-          <Card className="active:scale-95 transition-transform cursor-pointer">
-            <p className="text-sm text-gray-500">ใกล้หมด</p>
-            <p className={`text-3xl font-bold mt-1 ${lowStock.length > 0 ? "text-red-500" : "text-green-500"}`}>
+          <Card className="active:scale-95 transition-transform cursor-pointer md:py-3">
+            <p className="text-sm text-gray-500 md:text-xs">ใกล้หมด</p>
+            <p className={`text-3xl md:text-2xl font-bold mt-1 ${lowStock.length > 0 ? "text-red-500" : "text-green-500"}`}>
               {lowStock.length}
             </p>
             <p className="text-xs text-gray-400">รายการ</p>
@@ -77,9 +77,9 @@ export default async function DashboardPage() {
         </Link>
         <Link href="/stock-out/new">
           {/* not <Card>: its bg-white won over bg-brand in the compiled CSS and left white text on white */}
-          <div className="rounded-2xl bg-brand p-4 text-white shadow-sm h-full flex flex-col justify-center active:scale-95 transition-transform">
-            <p className="text-sm text-white/80">บันทึกขาย</p>
-            <p className="text-2xl font-bold mt-1">+ ขายออก</p>
+          <div className="rounded-2xl bg-brand p-4 md:py-3 text-white shadow-sm h-full flex flex-col justify-center active:scale-95 transition-transform">
+            <p className="text-sm text-white/80 md:text-xs">บันทึกขาย</p>
+            <p className="text-2xl md:text-xl font-bold mt-1">+ ขายออก</p>
           </div>
         </Link>
       </div>
