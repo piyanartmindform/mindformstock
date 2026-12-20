@@ -3,10 +3,12 @@ import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUserRole } from "@/lib/auth";
 import { AI_READABLE, IMPORTABLE, type DocKind, type DocType } from "@/lib/documents";
-import { aiMode, isAiResult, type AiResult } from "@/lib/aiExtract";
+import { isAiResult, type AiResult } from "@/lib/aiExtract";
+import { aiReadMode } from "@/lib/aiGate";
 import { PageHeading, linkText } from "../../../../ui";
 import { ImportWizard, type ImportTarget } from "./ImportWizard";
 import { ReadDocument } from "./ReadDocument";
+import { SourceSplit } from "../../SourceSplit";
 
 export const dynamic = "force-dynamic";
 
@@ -33,7 +35,7 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
   ]);
   if (!project) notFound();
   const isSheet = !!doc && IMPORTABLE.includes(doc.file_kind);
-  const isReadable = !!doc && AI_READABLE.includes(doc.file_kind) && aiMode() !== "off";
+  const isReadable = !!doc && AI_READABLE.includes(doc.file_kind) && (await aiReadMode(supabase)) !== "off";
   if (!doc || doc.project_id !== project.id || doc.archived_at || !(isSheet || isReadable)) redirect(back);
 
   const purpose = doc.doc_type === "supplier_quote" ? "supplier" : "sales";
@@ -54,6 +56,7 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
 
   // PDF/photo: the latest unused reader result, or a button to read the document first
   let aiSource: { extractionId: string; model: string; result: AiResult } | null = null;
+  const source = { path: doc.storage_path, fileName: doc.file_name, kind: doc.file_kind };
   if (!isSheet) {
     const { data: x } = await supabase
       .from("document_extractions_mf")
@@ -67,9 +70,11 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
     if (x && isAiResult(x.result)) aiSource = { extractionId: x.id, model: x.model, result: x.result };
     if (!aiSource)
       return (
-        <div className="mx-auto w-full max-w-6xl space-y-5 px-3 pb-8 pt-5 sm:px-5 md:px-8 md:pt-7">
+        <div className="mx-auto w-full max-w-[1600px] space-y-5 px-3 pb-8 pt-5 sm:px-5 md:px-8 md:pt-7">
           {heading}
-          <ReadDocument documentId={doc.id} fileName={doc.file_name} cancelHref={back} />
+          <SourceSplit source={source} dataLabel="อ่านข้อมูล">
+            <ReadDocument documentId={doc.id} fileName={doc.file_name} cancelHref={back} />
+          </SourceSplit>
         </div>
       );
   }
@@ -112,9 +117,7 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
     supplierNames = Array.from(seen.values()).sort((a, b) => a.localeCompare(b, "th"));
   }
 
-  return (
-    <div className="mx-auto w-full max-w-6xl space-y-5 px-3 pb-8 pt-5 sm:px-5 md:px-8 md:pt-7">
-      {heading}
+  const wizard = (
       <ImportWizard
         projectId={project.id}
         doc={{ id: doc.id, fileName: doc.file_name, kind: doc.file_kind, path: doc.storage_path }}
@@ -124,6 +127,13 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
         supplierNames={supplierNames}
         cancelHref={back}
       />
+  );
+  // PDF/photo: check the reader's table against the original side by side. Excel/CSV: the wizard already shows
+  // the file's own rows (steps 1-2), so no second copy is needed.
+  return (
+    <div className={`mx-auto w-full space-y-5 px-3 pb-8 pt-5 sm:px-5 md:px-8 md:pt-7 ${isSheet ? "max-w-6xl" : "max-w-[1600px]"}`}>
+      {heading}
+      {isSheet ? wizard : <SourceSplit source={source} dataLabel="ตรวจข้อมูล">{wizard}</SourceSplit>}
     </div>
   );
 }

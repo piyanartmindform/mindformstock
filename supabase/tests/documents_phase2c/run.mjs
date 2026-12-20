@@ -133,9 +133,15 @@ record("DT1 a document can be registered as a supplier quotation",
   (await q(db, "select doc_type from project_documents_mf where id = $1", [supCsv]))[0].doc_type === "supplier_quote");
 const wrongType = await addDoc(db, P1, "oops.csv", CSV, "csv", "4");
 await q(db, "select set_project_document_type($1, 'supplier_quote')", [wrongType]);
-record("DT2 an unused document's type can be changed",
-  (await q(db, "select doc_type from project_documents_mf where id = $1", [wrongType]))[0].doc_type === "supplier_quote");
-await expectError("DT3 type of a used document can't be changed", () => q(db, "select set_project_document_type($1, 'supplier_quote')", [csv2b]), /ถูกใช้นำเข้า/);
+const dtEv = await q(db, "select action, detail, actor from project_document_events_mf where document_id = $1", [wrongType]);
+record("DT2 an unused document's type is corrected in place (no re-upload) and the change is in its history",
+  (await q(db, "select doc_type from project_documents_mf where id = $1", [wrongType]))[0].doc_type === "supplier_quote"
+  && dtEv.length === 1 && dtEv[0].detail.from === "sales_quote" && dtEv[0].detail.to === "supplier_quote" && dtEv[0].actor === ADMIN,
+  JSON.stringify(dtEv));
+await expectError("DT3 a document behind a live sales quotation can't become a supplier document",
+  () => q(db, "select set_project_document_type($1, 'supplier_quote', 'ผิด')", [csv2b]), /ใบเสนอราคาขายจากเอกสารนี้ที่ใช้งานอยู่: QT-2C-01/);
+await expectError("DT3b a used document needs a reason for any type change",
+  () => q(db, "select set_project_document_type($1, 'other')", [csv2b]), /ต้องระบุเหตุผล/);
 await expectError("DT4 unknown type refused", () => q(db, "select set_project_document_type($1, 'invoice')", [wrongType]), /ประเภทเอกสารไม่ถูกต้อง/);
 
 // --- separation: sales and supplier can't be mixed ---
@@ -204,8 +210,27 @@ record("RV6 sales value still 11,000 after recording/voiding supplier quotes",
 // --- AI path (mock results only) ---
 const pdf = await addDoc(db, P1, "quote.pdf", PDF, "pdf", "6");
 const png = await addDoc(db, P1, "supplier-photo.png", PNG, "png", "7", "supplier_quote");
+// --- AI reading is off in the database until it is marked as a test database ---
+const mode0 = await q(db, "select get_ai_extract_mode() m");
+record("AO1 after the migration the database says AI reading is off", mode0[0].m === "off");
+await expectError("AO2 while off, even an admin can't store a (mock) reader result", () => saveAi(db, pdf, MOCK(ITEMS)), /ปิดอยู่ในระบบนี้/);
+await as(db, "postgres");
+await expectError("AO3 mock mode can't be switched on in a production database",
+  () => q(db, "update runtime_settings_mf set ai_extract_mode = 'mock'"), /mock_only_in_test/);
+for (const role of ["authenticated", "service_role", "anon"]) {
+  await db.exec(`reset role; set role ${role};`);
+  await expectError(`AO4 ${role} can't read or change the AI switch`, () => q(db, "update runtime_settings_mf set environment = 'test', ai_extract_mode = 'mock'"), /permission denied/);
+}
+await db.exec("reset role");
+await q(db, "update runtime_settings_mf set environment = 'test', ai_extract_mode = 'mock'");
+await as(db, ADMIN);
+record("AO5 a test database reports mock", (await q(db, "select get_ai_extract_mode() m"))[0].m === "mock");
+await expectError("AO6 even in a test database, only mock results are accepted (no real model)",
+  () => saveAi(db, pdf, { ...MOCK(ITEMS), mock: false }, null, "claude-opus-5-5"), /เฉพาะผลจำลอง/);
+await expectError("AO7 token/cost figures (a real call) refused",
+  () => q(db, "select save_ai_extraction($1, 'mock', $2::jsonb, null, 100, 10, 0.01)", [pdf, JSON.stringify(MOCK(ITEMS))]), /เฉพาะผลจำลอง/);
 await expectError("AI1 reading an Excel/CSV through the AI path refused", () => saveAi(db, csv2, MOCK(ITEMS)), /เฉพาะ PDF หรือรูปภาพ/);
-await expectError("AI2 a result without items refused", () => saveAi(db, pdf, { header: {} }), /ต้องมี items/);
+await expectError("AI2 a result without items refused", () => saveAi(db, pdf, { mock: true, header: {} }), /ต้องมี items/);
 await expectError("AI3 a PDF can't be imported directly (must be read first)", () => salesImport(db, pdf, "PDF ตรง", { doc_no: "QT-PDF" }, ITEMS), /อ่านข้อมูลก่อน/);
 const ai1 = await saveAi(db, pdf, MOCK(ITEMS, { doc_no: "QT-AI-1" }), "88888888-0000-4000-8000-000000000001");
 const [ax] = await q(db, "select method, status, model, input_tokens, est_cost_usd, result from document_extractions_mf where id = $1", [ai1.extraction_id]);
@@ -236,11 +261,58 @@ await as(db, "postgres");
 await expectError("AI12 an extraction can never point at both a sales and a supplier quote",
   () => q(db, "update document_extractions_mf set quotation_id = $1 where id = $2", [aiImp.quotation_id, aiS.extraction_id]), /applied_ck/);
 
+await as(db, "postgres");
+await q(db, "update runtime_settings_mf set ai_extract_mode = 'off'");
+await as(db, ADMIN);
+await expectError("AO8 switched off again: a stored reader result can't be imported",
+  () => supplierImport(db, png, { ...SUP_HEADER, doc_no: "AO8" }, SUP_ITEMS, { extraction: aiS.extraction_id }), /ปิดอยู่ในระบบนี้/);
+await as(db, "postgres");
+await q(db, "update runtime_settings_mf set ai_extract_mode = 'mock'");
+await as(db, ADMIN);
+
+// --- correcting a wrong type after the document was used: no re-upload, nothing deleted, history kept ---
+const tcDoc = await addDoc(db, P1, "tc.csv", CSV, "csv", "e");
+const tcSale = await salesImport(db, tcDoc, "ผิดประเภท", { doc_no: "QT-TC-1" }, ITEMS);
+await expectError("TC1 still behind a live sales draft -> refused, says which one and what to do",
+  () => q(db, "select set_project_document_type($1, 'supplier_quote', 'อัปโหลดผิด')", [tcDoc]), /QT-TC-1 Rev\.0.*\| hint: ยกเลิกใบเสนอราคาขาย/);
+await q(db, "select void_quotation($1, 'เอกสารนี้เป็นราคา Supplier')", [tcSale.quotation_id]);
+await expectError("TC2 used document: reason required", () => q(db, "select set_project_document_type($1, 'supplier_quote')", [tcDoc]), /ต้องระบุเหตุผล/);
+const valBefore = (await q(db, "select coalesce(sum(value_before_vat),0) v from project_values_mf"))[0].v;
+await q(db, "select set_project_document_type($1, 'supplier_quote', 'อัปโหลดผิดประเภท')", [tcDoc]);
+const [tcD] = await q(db, "select doc_type, quotation_id, storage_path from project_documents_mf where id = $1", [tcDoc]);
+const [tcE] = await q(db, "select detail from project_document_events_mf where document_id = $1", [tcDoc]);
+const [tcX] = await q(db, "select status, quotation_id from document_extractions_mf where id = $1", [tcSale.extraction_id]);
+const [tcQ] = await q(db, "select status from quotations_mf where id = $1", [tcSale.quotation_id]);
+record("TC3 corrected in place: same file, link to the void sales draft moved to history, old import + void draft kept",
+  tcD.doc_type === "supplier_quote" && tcD.quotation_id === null && tcE.detail.reason === "อัปโหลดผิดประเภท"
+  && tcE.detail.unlinked_quotation_id === tcSale.quotation_id && tcX.status === "applied" && tcX.quotation_id === tcSale.quotation_id
+  && tcQ.status === "void", JSON.stringify({ tcD, tcE, tcX, tcQ }));
+const tcSup = await supplierImport(db, tcDoc, { ...SUP_HEADER, doc_no: "PI-TC-1" }, SUP_ITEMS);
+record("TC4 the same file now imports as a supplier price; sales value unchanged",
+  !!tcSup.supplier_quote_id && (await q(db, "select coalesce(sum(value_before_vat),0) v from project_values_mf"))[0].v === valBefore);
+await expectError("TC5 back to sales refused while its supplier price is live",
+  () => q(db, "select set_project_document_type($1, 'sales_quote', 'x')", [tcDoc]), /ราคา Supplier จากเอกสารนี้ที่ใช้งานอยู่: Acme Furniture Co\. · PI-TC-1/);
+const tcPdf = await addDoc(db, P1, "tc.pdf", PDF, "pdf", "f");
+await saveAi(db, tcPdf, MOCK(ITEMS));
+await q(db, "select set_project_document_type($1, 'supplier_quote')", [tcPdf]);
+const [tcPx] = await q(db, "select status from document_extractions_mf where document_id = $1", [tcPdf]);
+const [tcPe] = await q(db, "select detail from project_document_events_mf where document_id = $1", [tcPdf]);
+record("TC6 an unread result of the old type is set aside (kept, 'discarded'), noted in history",
+  tcPx.status === "discarded" && tcPe.detail.discarded_reads === 1, JSON.stringify({ tcPx, tcPe }));
+record("TC7 same type again is a no-op (no extra history)",
+  (await q(db, "select set_project_document_type($1, 'supplier_quote') r", [tcPdf]))[0].r.changed === false
+  && (await q(db, "select count(*) c from project_document_events_mf where document_id = $1", [tcPdf]))[0].c == 1);
+await expectError("TC8 history can't be edited or deleted, even by an admin",
+  () => q(db, "delete from project_document_events_mf where document_id = $1", [tcPdf]), /permission denied/);
+await q(db, "select archive_project_document($1, 'เก็บ')", [tcPdf]);
+await expectError("TC9 archived document: type can't be changed", () => q(db, "select set_project_document_type($1, 'other')", [tcPdf]), /เก็บถาวร/);
+
 // --- permissions ---
 for (const [who, label] of [[STAFF, "staff"], [OUTSIDER, "signed-in outsider"], [ADMIN_NOT_ALLOWED, "admin not allowlisted"]]) {
   await as(db, who);
-  const rows = await q(db, "select (select count(*) from supplier_quotes_mf) a, (select count(*) from supplier_quote_items_mf) b, (select count(*) from supplier_quote_events_mf) c");
-  record(`PM ${label}: sees no supplier quotes, items or history`, rows[0].a == 0 && rows[0].b == 0 && rows[0].c == 0);
+  const rows = await q(db, "select (select count(*) from supplier_quotes_mf) a, (select count(*) from supplier_quote_items_mf) b, (select count(*) from supplier_quote_events_mf) c, (select count(*) from project_document_events_mf) e");
+  record(`PM ${label}: sees no supplier quotes, items, history or document history`, rows[0].a == 0 && rows[0].b == 0 && rows[0].c == 0 && rows[0].e == 0);
+  record(`PM ${label}: AI mode visible only as off/mock`, ["off", "mock"].includes((await q(db, "select get_ai_extract_mode() m"))[0].m));
   await expectError(`PM ${label}: can't import a supplier quote`, () => supplierImport(db, supCsv2, { ...SUP_HEADER, doc_no: "Z" }, SUP_ITEMS), /Admin|permission/);
   await expectError(`PM ${label}: can't store an AI result`, () => saveAi(db, pdf, MOCK(ITEMS)), /Admin|permission/);
   await expectError(`PM ${label}: can't change a document type`, () => q(db, "select set_project_document_type($1, 'other')", [wrongType]), /Admin|permission/);

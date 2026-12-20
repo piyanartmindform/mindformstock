@@ -43,6 +43,7 @@ export type DocRow = {
   storage_path: string;
   quotation: { doc_no: string; revision_no: number } | null;
   supplier_quotes: { id: string; supplier_name: string; doc_no: string | null; status: string }[] | null;
+  events: { id: number; action: string; actor: string | null; at: string; detail: { from?: DocType; to?: DocType; reason?: string; discarded_reads?: number } }[] | null;
 };
 export type QuoteOption = { id: string; label: string };
 
@@ -86,15 +87,17 @@ export function ProjectDocuments({
     const supabase = createClient();
     const { data: same } = await supabase
       .from("project_documents_mf")
-      .select("file_name, archived_at, project_id, project:projects_mf(name, project_code)")
+      .select("file_name, doc_type, archived_at, project_id, project:projects_mf(name, project_code)")
       .eq("sha256", sha);
     const here = (same ?? []).find((d: any) => d.project_id === projectId) as any;
     if (here) {
       return set({
         status: "error",
         message: here.archived_at
-          ? `ไฟล์นี้มีอยู่แล้วในรายการเก็บถาวร ("${here.file_name}") — กด "นำกลับมา" แทนการอัปโหลดซ้ำ`
-          : `ไฟล์นี้มีในโปรเจกต์แล้ว ("${here.file_name}")`,
+          ? `ไฟล์นี้มีอยู่แล้วในรายการเก็บถาวร ("${here.file_name}") — กด "นำกลับมา" แทนการอัปโหลดซ้ำ${here.doc_type !== docType ? ` แล้วกด "เปลี่ยนประเภท" ถ้าเลือกประเภทผิด` : ""}`
+          : here.doc_type !== docType
+            ? `ไฟล์นี้มีในโปรเจกต์แล้ว ("${here.file_name}") เป็น "${DOC_TYPE_LABEL[here.doc_type as DocType]}" — ถ้าเลือกประเภทผิด ให้กด "เปลี่ยนประเภท" ที่เอกสารเดิม ไม่ต้องอัปโหลดใหม่ (ประวัติเดิมยังอยู่ครบ)`
+            : `ไฟล์นี้มีในโปรเจกต์แล้ว ("${here.file_name}")`,
       });
     }
     const elsewhere = (same ?? []).find((d: any) => d.project_id !== projectId) as any;
@@ -270,6 +273,7 @@ function DocItem({
   const [mode, setMode] = useState<null | "archive" | "link" | "type">(null);
   const [newType, setNewType] = useState<DocType>(doc.doc_type);
   const [reason, setReason] = useState("");
+  const [typeReason, setTypeReason] = useState("");
   const [linkTo, setLinkTo] = useState(doc.quotation_id ?? "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -277,6 +281,8 @@ function DocItem({
   const isSupplier = doc.doc_type === "supplier_quote";
   const importHref = `/projects/${projectId}/documents/${doc.id}/import`;
   const importLabel = isSupplier ? "นำเข้าเป็นราคา Supplier" : "นำเข้าเป็นใบเสนอราคาขาย";
+  const hasImports = !!doc.quotation || (doc.supplier_quotes ?? []).length > 0;
+  const events = [...(doc.events ?? [])].sort((a, b) => (a.at < b.at ? 1 : -1));
 
   async function run(fn: string, args: Record<string, unknown>) {
     setBusy(true);
@@ -320,6 +326,18 @@ function DocItem({
             </p>
           ))}
           {doc.note && <p className="mt-1 text-sm text-ink">{doc.note}</p>}
+          {events.length > 0 && (
+            <ul className="mt-1 space-y-0.5 text-xs text-muted" aria-label="ประวัติเอกสาร" data-testid="doc-history">
+              {events.map((e) => (
+                <li key={e.id}>
+                  เปลี่ยนประเภท {DOC_TYPE_LABEL[e.detail.from as DocType] ?? e.detail.from} → {DOC_TYPE_LABEL[e.detail.to as DocType] ?? e.detail.to} ·{" "}
+                  {formatProjectDate(e.at)}
+                  {e.actor && people[e.actor] ? ` · ${people[e.actor]}` : ""}
+                  {e.detail.reason ? ` · เหตุผล: ${e.detail.reason}` : ""}
+                </li>
+              ))}
+            </ul>
+          )}
           {isArchived && (
             <p className="mt-1 text-sm text-[#8e2f2a]">
               เก็บถาวร {formatProjectDate(doc.archived_at)} · เหตุผล: {doc.archive_reason}
@@ -328,6 +346,9 @@ function DocItem({
         </div>
         <div className="flex flex-wrap gap-2 xl:shrink-0 xl:justify-end">
           <OpenDocumentButton path={doc.storage_path} className={btnSecondary} label={`เปิดไฟล์ ${doc.file_name}`} />
+          {hasImports && (
+            <Link href={`/projects/${projectId}/documents/${doc.id}/review`} className={btnSecondary}>ตรวจกับต้นฉบับ</Link>
+          )}
           {!isArchived && IMPORTABLE.includes(doc.file_kind) && (
             <Link href={importHref} className={btnPrimary}>{importLabel}</Link>
           )}
@@ -389,17 +410,34 @@ function DocItem({
                 <option key={t} value={t}>{DOC_TYPE_LABEL[t]}</option>
               ))}
             </select>
-            <p className="text-xs text-muted">{DOC_TYPE_HINT[newType]} · เปลี่ยนได้เฉพาะเอกสารที่ยังไม่เคยนำเข้าหรือผูกใบเสนอราคา</p>
+            <p className="text-xs text-muted">{DOC_TYPE_HINT[newType]}</p>
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <label htmlFor={`type-reason-${doc.id}`} className={label}>
+              เหตุผล{hasImports ? " *" : " (ถ้ามี)"}
+            </label>
+            <input
+              id={`type-reason-${doc.id}`}
+              value={typeReason}
+              onChange={(e) => setTypeReason(e.target.value)}
+              placeholder="เช่น อัปโหลดผิดประเภท"
+              className={control}
+            />
           </div>
           <button
             type="button"
             disabled={busy || newType === doc.doc_type}
-            onClick={() => run("set_project_document_type", { p_id: doc.id, p_doc_type: newType })}
+            onClick={() => run("set_project_document_type", { p_id: doc.id, p_doc_type: newType, p_reason: typeReason.trim() || null })}
             className={btnPrimary}
           >
             บันทึก
           </button>
         </div>
+      )}
+      {mode === "type" && (
+        <p className="mt-1.5 text-xs text-muted">
+          ใช้ไฟล์เดิม ไม่ต้องอัปโหลดใหม่ · การเปลี่ยนถูกบันทึกในประวัติ · ถ้ามีใบเสนอราคาขายหรือราคา Supplier จากเอกสารนี้ที่ยังใช้งานอยู่ ต้องยกเลิกก่อน (ข้อมูลเดิมไม่ถูกลบ)
+        </p>
       )}
 
       {mode === "archive" && (

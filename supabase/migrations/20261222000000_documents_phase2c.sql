@@ -13,7 +13,9 @@
 -- rates or cross-currency totals (Phase 3).
 --
 -- AI: no AI provider is called by anything in this migration. save_ai_extraction() only stores a result produced by
--- the app's server route, which in this phase can return a MOCK result (never in Production) or is switched off.
+-- the app's server route. AI reading is OFF in the database itself (runtime_settings_mf): a MOCK reader is accepted only
+-- in a database marked as a test database, and no API role (anon, authenticated, service_role) can change that.
+-- Document type corrections keep history (project_document_events_mf); nothing is deleted.
 -- Access: admin + allowlist, enforced in every function; tables are SELECT-only for allowlisted admins.
 
 begin;
@@ -28,6 +30,44 @@ alter table project_documents_mf add constraint project_documents_mf_doc_type_ch
 alter table project_documents_mf drop constraint if exists project_documents_mf_supplier_no_sales_link_ck;
 alter table project_documents_mf add constraint project_documents_mf_supplier_no_sales_link_ck
   check (doc_type <> 'supplier_quote' or quotation_id is null);
+
+-- History of a document's own changes (type corrections). Rows are never updated or deleted.
+create table if not exists project_document_events_mf (
+  id          bigint generated always as identity primary key,
+  document_id uuid not null references project_documents_mf(id) on delete restrict,
+  action      text not null check (action in ('type_changed')),
+  actor       uuid,
+  at          timestamptz not null default now(),
+  detail      jsonb not null default '{}'::jsonb
+);
+create index if not exists project_document_events_mf_doc_idx on project_document_events_mf (document_id, at);
+
+-- ---------------------------------------------------------------------------
+-- 1b) AI reading switch, enforced in the database (one row). Production = 'production' + 'off' (the defaults).
+--     'mock' needs environment 'test' (constraint). Only the database owner can change it: no API role has any
+--     privilege on this table, not even service_role. The local test setup marks its own database as 'test'.
+--     A real reader ('live') does not exist in this phase; adding it needs a reviewed migration (owner C1–C6).
+-- ---------------------------------------------------------------------------
+create table if not exists runtime_settings_mf (
+  id              boolean primary key default true check (id),
+  environment     text not null default 'production' check (environment in ('production', 'test')),
+  ai_extract_mode text not null default 'off' check (ai_extract_mode in ('off', 'mock')),
+  updated_at      timestamptz not null default now(),
+  constraint runtime_settings_mf_mock_only_in_test check (ai_extract_mode = 'off' or environment = 'test')
+);
+insert into runtime_settings_mf (id) values (true) on conflict (id) do nothing;
+alter table runtime_settings_mf enable row level security;
+revoke all on runtime_settings_mf from public, anon, authenticated, service_role;
+
+create or replace function mf_ai_extract_mode() returns text
+language sql stable security definer set search_path = public as $$
+  select coalesce((select case when environment = 'test' then ai_extract_mode else 'off' end from runtime_settings_mf where id), 'off');
+$$;
+revoke all on function mf_ai_extract_mode() from public, anon, authenticated;
+
+-- what the app may show: 'off' or 'mock' (not sensitive; signed-in users only)
+create or replace function get_ai_extract_mode() returns text
+language sql stable security definer set search_path = public as $$ select mf_ai_extract_mode() $$;
 
 -- ---------------------------------------------------------------------------
 -- 2) Supplier quotations (costs). One row = one quotation received from a supplier.
@@ -114,7 +154,7 @@ create index if not exists document_extractions_mf_supplier_quote_idx on documen
 do $$
 declare t text;
 begin
-  foreach t in array array['supplier_quotes_mf', 'supplier_quote_items_mf', 'supplier_quote_events_mf'] loop
+  foreach t in array array['supplier_quotes_mf', 'supplier_quote_items_mf', 'supplier_quote_events_mf', 'project_document_events_mf'] loop
     execute format('alter table %I enable row level security', t);
     execute format('drop policy if exists mf_m1_restrict on %I', t);
     execute format('drop policy if exists %I on %I', t || '_admin_read', t);
@@ -254,6 +294,9 @@ begin
   end if;
 
   if p_extraction_id is not null then
+    if mf_ai_extract_mode() = 'off' then
+      raise exception 'การอ่านเอกสารอัตโนมัติปิดอยู่ในระบบนี้ — นำเข้าจากผลการอ่านไม่ได้' using errcode = 'P0001';
+    end if;
     select * into x from document_extractions_mf where id = p_extraction_id for update;
     if x.id is null or x.document_id <> d.id or x.method <> 'ai' then
       raise exception 'ไม่พบผลการอ่านของเอกสารนี้' using errcode = 'P0001';
@@ -350,11 +393,21 @@ revoke all on function mf_import_finish(uuid, text, uuid, jsonb, jsonb, jsonb, u
 -- 5) Client functions (admin only)
 -- ---------------------------------------------------------------------------
 
--- Change a document's type (e.g. uploaded as sales by mistake). Refused once the document was used, so an import
--- can never end up filed under the other kind.
-create or replace function set_project_document_type(p_id uuid, p_doc_type text) returns jsonb
+-- Correct a document's type (e.g. a supplier quotation uploaded as a sales quotation). The file is not uploaded again
+-- (the same bytes can't be stored twice in a project) and nothing is deleted:
+--  - crossing the sales/supplier line needs everything imported from the document on the other side to be void first,
+--    so a cost can never sit behind a live sales quotation or the other way round;
+--  - a document that was used needs a reason; a link to a void sales quotation is cleared when it becomes a supplier
+--    document, unread reader results are set aside ('discarded'); all of it is written to project_document_events_mf.
+drop function if exists set_project_document_type(uuid, text); -- earlier 2C draft (never released)
+create or replace function set_project_document_type(p_id uuid, p_doc_type text, p_reason text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare d project_documents_mf%rowtype;
+declare
+  d project_documents_mf%rowtype;
+  v_used boolean;
+  v_block text;
+  v_cleared uuid;
+  v_discarded int := 0;
 begin
   perform mf_require_quotation_admin();
   if p_doc_type not in ('sales_quote', 'supplier_quote', 'other') then
@@ -365,16 +418,55 @@ begin
     raise exception 'ไม่พบเอกสาร' using errcode = 'P0001';
   end if;
   if d.doc_type = p_doc_type then
-    return jsonb_build_object('id', p_id, 'doc_type', p_doc_type);
+    return jsonb_build_object('id', p_id, 'doc_type', p_doc_type, 'changed', false);
   end if;
-  if d.quotation_id is not null
-     or exists (select 1 from document_extractions_mf where document_id = p_id and status = 'applied')
-     or exists (select 1 from supplier_quotes_mf where document_id = p_id) then
-    raise exception 'เปลี่ยนประเภทไม่ได้ เพราะเอกสารนี้ถูกใช้นำเข้าหรือผูกกับใบเสนอราคาแล้ว' using errcode = 'P0001',
-      hint = 'ถ้าเลือกผิด ให้ยกเลิกใบที่นำเข้า แล้วอัปโหลดไฟล์ใหม่เป็นประเภทที่ถูกต้อง';
+  if d.archived_at is not null then
+    raise exception 'เอกสารนี้ถูกเก็บถาวร นำกลับมาก่อนจึงเปลี่ยนประเภทได้' using errcode = 'P0001';
   end if;
-  update project_documents_mf set doc_type = p_doc_type where id = p_id;
-  return jsonb_build_object('id', p_id, 'doc_type', p_doc_type);
+
+  if p_doc_type = 'supplier_quote' then
+    -- sales quotations imported from or linked to this document must all be void
+    select string_agg(distinct format('%s Rev.%s', q.doc_no, q.revision_no), ', ') into v_block
+      from quotations_mf q
+     where q.status <> 'void'
+       and (q.id = d.quotation_id
+            or q.id in (select x.quotation_id from document_extractions_mf x where x.document_id = d.id and x.quotation_id is not null));
+    if v_block is not null then
+      raise exception 'เปลี่ยนเป็นใบเสนอราคาจาก Supplier ไม่ได้ เพราะยังมีใบเสนอราคาขายจากเอกสารนี้ที่ใช้งานอยู่: %', v_block
+        using errcode = 'P0001', hint = 'ยกเลิกใบเสนอราคาขายนั้น (หรือยกเลิกการผูก) ก่อน แล้วจึงเปลี่ยนประเภท';
+    end if;
+  elsif d.doc_type = 'supplier_quote' then
+    select string_agg(distinct s.supplier_name || coalesce(' · ' || s.doc_no, ''), ', ') into v_block
+      from supplier_quotes_mf s
+     where s.status <> 'void' and s.document_id = d.id;
+    if v_block is not null then
+      raise exception 'เปลี่ยนประเภทไม่ได้ เพราะยังมีราคา Supplier จากเอกสารนี้ที่ใช้งานอยู่: %', v_block
+        using errcode = 'P0001', hint = 'ยกเลิกราคา Supplier นั้นก่อน แล้วจึงเปลี่ยนประเภท';
+    end if;
+  end if;
+
+  v_used := d.quotation_id is not null
+            or exists (select 1 from document_extractions_mf where document_id = d.id and status = 'applied');
+  if v_used and btrim(coalesce(p_reason, '')) = '' then
+    raise exception 'เอกสารนี้เคยใช้นำเข้าหรือผูกใบเสนอราคาแล้ว ต้องระบุเหตุผลในการเปลี่ยนประเภท' using errcode = 'P0001';
+  end if;
+
+  if p_doc_type = 'supplier_quote' and d.quotation_id is not null then
+    v_cleared := d.quotation_id; -- void (checked above); the link stays in the history below
+  end if;
+  update document_extractions_mf set status = 'discarded'
+   where document_id = d.id and method = 'ai' and status = 'extracted';
+  get diagnostics v_discarded = row_count;
+
+  update project_documents_mf
+     set doc_type = p_doc_type, quotation_id = case when v_cleared is null then quotation_id else null end
+   where id = p_id;
+  insert into project_document_events_mf (document_id, action, actor, detail)
+  values (p_id, 'type_changed', auth.uid(),
+          jsonb_strip_nulls(jsonb_build_object('from', d.doc_type, 'to', p_doc_type,
+            'reason', nullif(btrim(coalesce(p_reason, '')), ''), 'unlinked_quotation_id', v_cleared,
+            'discarded_reads', nullif(v_discarded, 0))));
+  return jsonb_build_object('id', p_id, 'doc_type', p_doc_type, 'changed', true);
 end $$;
 
 -- 2B function, now refusing to link a supplier document to a sales quotation
@@ -411,6 +503,14 @@ declare
   v_id uuid;
 begin
   perform mf_require_quotation_admin();
+  -- AI off is enforced here, not only in the app: only a test database may store (mock) reader results
+  if mf_ai_extract_mode() = 'off' then
+    raise exception 'การอ่านเอกสารอัตโนมัติปิดอยู่ในระบบนี้' using errcode = 'P0001';
+  end if;
+  if p_model is distinct from 'mock' or p_result->>'mock' is distinct from 'true'
+     or p_input_tokens is not null or p_output_tokens is not null or p_est_cost_usd is not null then
+    raise exception 'ระบบนี้รับเฉพาะผลจำลอง (mock) — ยังไม่เปิดใช้ AI จริง' using errcode = 'P0001';
+  end if;
   select * into d from project_documents_mf where id = p_document_id for update;
   if d.id is null then
     raise exception 'ไม่พบเอกสาร' using errcode = 'P0001';
@@ -638,14 +738,16 @@ begin
   return jsonb_build_object('id', p_id, 'status', 'void');
 end $$;
 
-revoke all on function set_project_document_type(uuid, text) from public, anon;
+revoke all on function set_project_document_type(uuid, text, text) from public, anon;
+revoke all on function get_ai_extract_mode() from public, anon;
 revoke all on function link_project_document(uuid, uuid) from public, anon;
 revoke all on function save_ai_extraction(uuid, text, jsonb, uuid, int, int, numeric) from public, anon;
 revoke all on function import_quotation_from_document(uuid, uuid, text, jsonb, jsonb, jsonb, jsonb, jsonb, uuid, uuid) from public, anon;
 revoke all on function import_supplier_quote_from_document(uuid, jsonb, jsonb, jsonb, jsonb, jsonb, uuid, uuid) from public, anon;
 revoke all on function record_supplier_quote(uuid) from public, anon;
 revoke all on function void_supplier_quote(uuid, text) from public, anon;
-grant execute on function set_project_document_type(uuid, text) to authenticated;
+grant execute on function set_project_document_type(uuid, text, text) to authenticated;
+grant execute on function get_ai_extract_mode() to authenticated;
 grant execute on function link_project_document(uuid, uuid) to authenticated;
 grant execute on function save_ai_extraction(uuid, text, jsonb, uuid, int, int, numeric) to authenticated;
 grant execute on function import_quotation_from_document(uuid, uuid, text, jsonb, jsonb, jsonb, jsonb, jsonb, uuid, uuid) to authenticated;

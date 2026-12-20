@@ -169,7 +169,17 @@ export default async function SupplierQuotePage({
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel>
-          <PanelHead title="เอกสารต้นฉบับ" sub="ไฟล์ที่ใช้นำเข้ารายการ — เก็บแบบส่วนตัว" action={<Link href={`/projects/${params.id}?tab=documents`} className={linkText}>เอกสารทั้งหมด</Link>} />
+          <PanelHead
+            title="เอกสารต้นฉบับ"
+            sub="ไฟล์ที่ใช้นำเข้ารายการ — เก็บแบบส่วนตัว"
+            action={
+              sq.document ? (
+                <Link href={`/projects/${params.id}/documents/${sq.document.id}/review`} className={linkText}>ตรวจกับต้นฉบับ</Link>
+              ) : (
+                <Link href={`/projects/${params.id}?tab=documents`} className={linkText}>เอกสารทั้งหมด</Link>
+              )
+            }
+          />
           {sq.document ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="min-w-0 break-all text-sm">

@@ -1,8 +1,9 @@
 // "Read with AI" for a PDF/photo document: produces a table of items to review, stored as an 'extracted' AI
 // extraction (save_ai_extraction). Nothing is created from it until the admin reviews it on the import page.
 //
-// Phase 2C = AI OFF. The only reader here is a MOCK that returns fixed fake data, enabled with MF_AI_MODE=mock
-// outside Production (see aiMode). The file is not downloaded, and nothing is sent outside the system. A real
+// Phase 2C = AI OFF. The only reader here is a MOCK that returns fixed fake data. It runs only when the app
+// (MF_AI_MODE=mock, never Production) AND the database (a test database in mock mode) both allow it — see aiGate.
+// The database refuses anything but mock results by itself too (save_ai_extraction). The file is not downloaded, and nothing is sent outside the system. A real
 // reader is added only after the owner approves C1–C6 (GPT/phase-2c-plan.md).
 // Runs with the caller's own session: the document read (admin-only RLS) and save_ai_extraction's admin +
 // allowlist checks apply exactly as in the browser. No service-role key is used.
@@ -11,6 +12,7 @@ import { createClient } from "@/lib/supabase/server";
 import { friendlyDbError } from "@/lib/projects";
 import { AI_READABLE, type DocKind, type DocType } from "@/lib/documents";
 import { MOCK_MODEL, aiMode, mockExtraction } from "@/lib/aiExtract";
+import { aiReadMode } from "@/lib/aiGate";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status });
@@ -23,6 +25,7 @@ export async function POST(req: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return fail("กรุณาเข้าสู่ระบบใหม่", 401);
+  if ((await aiReadMode(supabase)) === "off") return fail("ระบบนี้ปิดการอ่านเอกสารอัตโนมัติ (ใช้ข้อมูลจำลองได้เฉพาะฐานข้อมูลทดสอบ)", 403);
 
   const b = await req.json().catch(() => null);
   if (!b || !UUID.test(b.document_id ?? "") || !UUID.test(b.request_id ?? "")) return fail("ข้อมูลไม่ถูกต้อง", 400);

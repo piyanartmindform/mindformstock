@@ -11,6 +11,7 @@ begin
   select count(*) into a from supplier_quotes_mf;
   select count(*) into b from document_extractions_mf where method = 'ai' or supplier_quote_id is not null;
   select count(*) into c from project_documents_mf where doc_type = 'supplier_quote';
+  select c + count(*) into c from project_document_events_mf;
   if a > 0 or b > 0 or c > 0 then
     raise exception 'Rollback aborted: % supplier quote(s), % AI/supplier extraction(s), % supplier document(s). Revert app code instead.', a, b, c;
   end if;
@@ -21,7 +22,9 @@ drop function if exists record_supplier_quote(uuid);
 drop function if exists import_supplier_quote_from_document(uuid, jsonb, jsonb, jsonb, jsonb, jsonb, uuid, uuid);
 drop function if exists import_quotation_from_document(uuid, uuid, text, jsonb, jsonb, jsonb, jsonb, jsonb, uuid, uuid);
 drop function if exists save_ai_extraction(uuid, text, jsonb, uuid, int, int, numeric);
-drop function if exists set_project_document_type(uuid, text);
+drop function if exists set_project_document_type(uuid, text, text);
+drop function if exists get_ai_extract_mode();
+drop function if exists mf_ai_extract_mode();
 drop function if exists mf_import_finish(uuid, text, uuid, jsonb, jsonb, jsonb, uuid, uuid, uuid);
 drop function if exists mf_totals_check(jsonb, jsonb);
 drop function if exists mf_import_prepare(uuid, uuid, uuid, text, jsonb, jsonb);
@@ -164,6 +167,8 @@ alter table document_extractions_mf add constraint document_extractions_mf_appli
 alter table document_extractions_mf drop column if exists apply_request_id;
 alter table document_extractions_mf drop column if exists supplier_quote_id;
 
+drop table if exists project_document_events_mf;
+drop table if exists runtime_settings_mf;
 drop table if exists supplier_quote_events_mf;
 drop table if exists supplier_quote_items_mf;
 drop table if exists supplier_quotes_mf;

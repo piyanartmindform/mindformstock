@@ -14,7 +14,7 @@ import {
 } from "@/lib/projects";
 import { QUOTATION_STATUS_LABEL, QUOTATION_STATUS_TONE, formatBaht, type QuotationStatus } from "@/lib/quotations";
 import { SUPPLIER_QUOTE_STATUS_LABEL, SUPPLIER_QUOTE_STATUS_TONE, formatMoney, type SupplierQuoteStatus } from "@/lib/supplierQuotes";
-import { aiMode } from "@/lib/aiExtract";
+import { aiReadMode } from "@/lib/aiGate";
 import { ProjectDocuments, type DocRow } from "./documents/ProjectDocuments";
 import { PageHeading, StatCard, Panel, PanelHead, StatusPill, EmptyState, RowTable, Row, btnPrimary, btnSecondary, linkText } from "../ui";
 
@@ -99,7 +99,7 @@ export default async function ProjectDetailPage({
     ? await supabase
         .from("project_documents_mf")
         .select(
-          "id, file_name, file_kind, doc_type, size_bytes, created_at, uploaded_by, quotation_id, archived_at, archive_reason, note, storage_path, quotation:quotations_mf(doc_no, revision_no), supplier_quotes:supplier_quotes_mf!supplier_quotes_mf_document_id_fkey(id, supplier_name, doc_no, status)"
+          "id, file_name, file_kind, doc_type, size_bytes, created_at, uploaded_by, quotation_id, archived_at, archive_reason, note, storage_path, quotation:quotations_mf(doc_no, revision_no), supplier_quotes:supplier_quotes_mf!supplier_quotes_mf_document_id_fkey(id, supplier_name, doc_no, status), events:project_document_events_mf(id, action, actor, at, detail)"
         )
         .eq("project_id", project.id)
         .order("created_at", { ascending: false })
@@ -525,7 +525,7 @@ export default async function ProjectDetailPage({
               .filter((x) => x.status !== "void")
               .map((x) => ({ id: x.id, label: `${x.series?.name ?? ""} · ${x.doc_no} Rev.${x.revision_no}` }))}
             people={people}
-            aiEnabled={aiMode() !== "off"}
+            aiEnabled={(await aiReadMode(supabase)) !== "off"}
           />
         </Panel>
       )}
