@@ -30,7 +30,7 @@ const EMPTY_ITEM: QuotationItemInput = {
 
 // lg and up: one table row per item; below: one card per item (labels visible)
 const ITEM_COLS =
-  "lg:grid-cols-[80px_minmax(0,1.6fr)_minmax(0,1fr)_76px_64px_104px_88px_108px_40px]";
+  "lg:grid-cols-[68px_minmax(0,2fr)_minmax(0,1fr)_64px_56px_96px_80px_100px_32px]";
 
 const VAT_RATE_ERROR = "อัตรา VAT ต้องเป็นตัวเลข 0–100 (ทศนิยมไม่เกิน 2 ตำแหน่ง)";
 
@@ -145,18 +145,18 @@ export function QuotationForm({
     router.refresh();
   }
 
-  const field = "flex min-w-0 flex-col gap-1.5";
-  const label = "text-[13px] font-semibold text-ink";
+  const field = "flex min-w-0 flex-col gap-1";
+  const label = "text-[13px] font-semibold text-ink md:text-xs";
   const control =
-    "h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink placeholder:text-[#8793a2] focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] disabled:bg-[#f7f9fb] disabled:text-muted";
-  const cell = `${control} lg:h-11 lg:px-2.5 lg:text-sm`;
+    "h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink placeholder:text-[#8793a2] md:h-10 md:px-2.5 md:text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] disabled:bg-[#f7f9fb] disabled:text-muted";
+  const cell = control; // compact from md up, like the header fields
   const cellLabel = "text-xs font-semibold text-muted lg:sr-only";
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5 pb-28 md:pb-0" noValidate>
-      <section className="rounded-[14px] border border-line bg-white p-4 sm:p-5">
-        <h2 className="mb-4 text-base font-bold text-ink">ข้อมูลเอกสาร</h2>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <form onSubmit={handleSubmit} className="space-y-4 pb-28 md:pb-0" noValidate>
+      <section className="rounded-[14px] border border-line bg-white p-4">
+        <h2 className="mb-3 text-base font-bold text-ink md:text-sm">ข้อมูลเอกสาร</h2>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {isNew ? (
             <div className={`${field} sm:col-span-2`}>
               <label htmlFor="series-name" className={label}>ชื่อชุดใบเสนอราคา *</label>
@@ -173,7 +173,7 @@ export function QuotationForm({
           ) : (
             <div className={`${field} sm:col-span-2`}>
               <span className={label}>ชุดใบเสนอราคา</span>
-              <p className="flex h-12 items-center rounded-[9px] border border-line bg-[#f7f9fb] px-3 text-base text-ink">{initialSeriesName}</p>
+              <p className="flex h-12 items-center rounded-[9px] border border-line bg-[#f7f9fb] px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm">{initialSeriesName}</p>
             </div>
           )}
           <div className={field}>
@@ -242,10 +242,10 @@ export function QuotationForm({
         </div>
       </section>
 
-      <section className="rounded-[14px] border border-line bg-white p-4 sm:p-5">
-        <div className="mb-4 flex items-start justify-between gap-3">
+      <section className="rounded-[14px] border border-line bg-white p-4">
+        <div className="mb-3 flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-ink">รายการ</h2>
+            <h2 className="text-base font-bold text-ink md:text-sm">รายการ</h2>
             <p className="mt-0.5 text-xs text-muted">
               {header.vat_mode === "inclusive" ? "กรอกราคาที่รวม VAT แล้ว" : "กรอกราคาก่อน VAT"} · ไม่ต้องผูกกับสินค้าในสต็อก
             </p>
@@ -311,7 +311,7 @@ export function QuotationForm({
                   onClick={() => removeItem(i)}
                   disabled={items.length === 1}
                   aria-label={`ลบรายการที่ ${i + 1}`}
-                  className="col-span-2 inline-flex min-h-[44px] items-center justify-center rounded-[9px] border border-[#f3c9c5] text-sm font-semibold text-[#b2433d] hover:bg-[#fdebe9] disabled:cursor-not-allowed disabled:opacity-40 lg:col-span-1 lg:border-transparent"
+                  className="col-span-2 inline-flex min-h-[44px] items-center md:min-h-10 justify-center rounded-[9px] border border-[#f3c9c5] text-sm font-semibold text-[#b2433d] hover:bg-[#fdebe9] disabled:cursor-not-allowed disabled:opacity-40 lg:col-span-1 lg:border-transparent"
                 >
                   <span className="lg:hidden">ลบรายการนี้</span>
                   <span aria-hidden className="hidden lg:inline">✕</span>
@@ -323,7 +323,7 @@ export function QuotationForm({
         <button
           type="button"
           onClick={addItem}
-          className="mt-3 inline-flex min-h-[48px] w-full items-center justify-center rounded-[9px] border border-dashed border-[#9dd8f4] bg-[#f2faff] text-sm font-semibold text-[#1676a8] hover:bg-[#e7f4fc] lg:w-auto lg:px-5"
+          className="mt-3 inline-flex min-h-[48px] w-full md:min-h-10 items-center justify-center rounded-[9px] border border-dashed border-[#9dd8f4] bg-[#f2faff] text-sm font-semibold text-[#1676a8] hover:bg-[#e7f4fc] lg:w-auto lg:px-5"
         >
           + เพิ่มรายการ
         </button>
@@ -342,7 +342,7 @@ export function QuotationForm({
                 value={header.discount_amount}
                 onChange={(e) => setH("discount_amount", e.target.value)}
                 placeholder="0"
-                className="h-11 w-32 rounded-[9px] border border-[#d5dee7] bg-white px-2.5 text-right text-base text-ink focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]"
+                className="h-11 w-32 rounded-[9px] border border-[#d5dee7] bg-white px-2.5 text-right text-base text-ink md:h-10 md:text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]"
               />
             </dd>
           </div>
@@ -369,14 +369,14 @@ export function QuotationForm({
       )}
 
       <div className="fixed bottom-above-nav left-0 right-0 z-30 flex gap-2 border-t border-line bg-white p-3 md:static md:justify-end md:border-0 md:bg-transparent md:p-0">
-        <Link href={cancelHref} className="hidden min-h-[48px] items-center justify-center rounded-[9px] border border-line bg-white px-5 text-sm font-semibold text-ink hover:bg-[#f1f7fb] md:inline-flex">
+        <Link href={cancelHref} className="hidden min-h-[48px] items-center justify-center rounded-[9px] border border-line bg-white px-5 md:min-h-10 md:px-4 text-sm font-semibold text-ink hover:bg-[#f1f7fb] md:inline-flex">
           ยกเลิก
         </Link>
         <button
           type="submit"
           disabled={saving}
           aria-busy={saving}
-          className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[9px] border border-brand bg-brand px-6 text-base font-semibold text-white hover:bg-[#1676a8] disabled:cursor-not-allowed disabled:opacity-60 md:w-auto"
+          className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[9px] border border-brand bg-brand px-6 text-base font-semibold md:min-h-10 md:px-5 md:text-sm text-white hover:bg-[#1676a8] disabled:cursor-not-allowed disabled:opacity-60 md:w-auto"
         >
           {saving && <span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
           บันทึกฉบับร่าง
