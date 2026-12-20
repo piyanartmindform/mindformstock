@@ -39,7 +39,7 @@ const COLS =
   "md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(0,0.9fr)_minmax(0,1.6fr)_72px_72px_72px_48px] md:items-center md:gap-4";
 
 const field =
-  "h-12 rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
+  "h-12 rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
 
 export default async function CustomersPage({
   searchParams,
@@ -171,7 +171,7 @@ export default async function CustomersPage({
                 <option key={k} value={k}>{label}</option>
               ))}
             </select>
-            <button type="submit" className={`${btnSecondary} col-span-2 h-12`}>ค้นหา</button>
+            <button type="submit" className={`${btnSecondary} col-span-2 h-12 md:h-10`}>ค้นหา</button>
           </div>
           <p className="text-sm text-muted lg:ml-auto">
             {loadError ? "โหลดข้อมูลไม่สำเร็จ" : `${rows.length} ราย${filtered ? " (ตามตัวกรอง)" : ""}`}
@@ -214,7 +214,7 @@ export default async function CustomersPage({
                     >
                       <div className="flex items-start justify-between gap-3 md:block">
                         <div className="min-w-0">
-                          <p className="break-words font-semibold text-ink">{displayCustomerName(c.name)}</p>
+                          <p className="break-words font-semibold text-ink md:text-sm">{displayCustomerName(c.name)}</p>
                           {c.notes && <p className="mt-0.5 truncate text-xs text-muted">{c.notes}</p>}
                         </div>
                         <StatusPill tone={c.customer_type === "individual" ? "info" : "gray"} className="md:hidden">

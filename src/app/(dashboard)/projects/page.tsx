@@ -29,10 +29,10 @@ type Row = {
 };
 
 // one grid for the header and every row: stacked on mobile, table-like from md up
-const COLS = "md:grid md:grid-cols-[minmax(0,2.4fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.5fr)_56px] md:items-center md:gap-4";
+const COLS = "md:grid md:grid-cols-[minmax(0,2.4fr)_minmax(128px,1.1fr)_minmax(0,1fr)_minmax(0,1.5fr)_56px] md:items-center md:gap-4";
 // admins also see the confirmed value (before VAT)
 const COLS_ADMIN =
-  "md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(110px,1fr)_56px] md:items-center md:gap-4";
+  "md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(128px,1.1fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(110px,1fr)_56px] md:items-center md:gap-4";
 
 export default async function ProjectsPage({ searchParams }: { searchParams: { q?: string; status?: string } }) {
   const q = (searchParams.q ?? "").trim();
@@ -133,21 +133,21 @@ export default async function ProjectsPage({ searchParams }: { searchParams: { q
             defaultValue={q}
             placeholder="ค้นหาโปรเจกต์ ลูกค้า หรือรหัส"
             aria-label="ค้นหาโปรเจกต์"
-            className="h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink placeholder:text-[#8793a2] focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] sm:w-auto sm:min-w-[220px] sm:max-w-sm sm:flex-1"
+            className="h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm placeholder:text-[#8793a2] focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] sm:w-auto sm:min-w-[220px] sm:max-w-sm sm:flex-1"
           />
           <div className="flex gap-2.5">
             <select
               name="status"
               defaultValue={status}
               aria-label="กรองสถานะ"
-              className="h-12 flex-1 rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] sm:w-44 sm:flex-none"
+              className="h-12 flex-1 rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] sm:w-44 sm:flex-none"
             >
               <option value="">ทุกสถานะ</option>
               {PROJECT_STATUSES.map((s) => (
                 <option key={s} value={s}>{PROJECT_STATUS_LABEL[s]}</option>
               ))}
             </select>
-            <button type="submit" className={`${btnSecondary} h-12`}>ค้นหา</button>
+            <button type="submit" className={`${btnSecondary} h-12 md:h-10`}>ค้นหา</button>
           </div>
           <p className="text-sm text-muted sm:ml-auto">
             {error ? "โหลดข้อมูลไม่สำเร็จ" : `${rows.length} โปรเจกต์${filtered ? " (ตามตัวกรอง)" : ""}`}
@@ -189,7 +189,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: { q
                     <Link href={`/projects/${p.id}`} className={`block px-4 py-3.5 hover:bg-[#f0f8fc] active:bg-[#e7f4fc] ${cols}`}>
                       <div className="flex items-start justify-between gap-3 md:block">
                         <div className="min-w-0">
-                          <p className="font-semibold text-ink">{p.name}</p>
+                          <p className="font-semibold text-ink md:text-sm">{p.name}</p>
                           <p className="mt-0.5 text-xs text-muted">
                             <span className="font-mono">{p.project_code}</span> · {p.customer?.name ?? "-"}
                           </p>
@@ -206,7 +206,7 @@ export default async function ProjectsPage({ searchParams }: { searchParams: { q
                         {responsibleName(p)}
                       </p>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted md:mt-0 md:text-sm md:text-ink">
-                        <span className="whitespace-nowrap">
+                        <span className="whitespace-nowrap md:whitespace-normal">
                           {formatProjectDate(p.start_date)} – {formatProjectDate(p.target_delivery_date)}
                         </span>
                         {due && <StatusPill tone={due.tone}>{due.label}</StatusPill>}

@@ -196,7 +196,7 @@ export default async function CustomerDetailPage({
               key={key}
               href={key === "overview" ? base : `${base}?tab=${key}`}
               aria-current={active ? "page" : undefined}
-              className={`flex min-h-[48px] shrink-0 items-center gap-1.5 border-b-[3px] px-4 text-sm ${
+              className={`flex min-h-[48px] shrink-0 items-center gap-1.5 border-b-[3px] px-4 text-sm md:min-h-10 md:px-3 ${
                 active ? "border-brand font-bold text-[#1677a9]" : "border-transparent font-medium text-muted hover:text-ink"
               }`}
             >
@@ -364,7 +364,7 @@ export default async function CustomerDetailPage({
                     >
                       <p className="font-mono text-sm font-semibold text-ink">{w.code}</p>
                       <div className="min-w-0">
-                        <p className="font-semibold text-ink">{productLabel(w.products_mf)}</p>
+                        <p className="font-semibold text-ink md:text-sm">{productLabel(w.products_mf)}</p>
                         {w.project_name && <p className="text-xs text-muted">{w.project_name}</p>}
                       </div>
                       <p className="text-sm text-muted md:text-ink">
@@ -415,7 +415,7 @@ function ProjectList({ rows, values }: { rows: any[]; values: Map<string, number
         return (
           <Row key={p.id} cols={cols} href={`/projects/${p.id}`}>
             <div className="min-w-0">
-              <p className="font-semibold text-ink">{p.name}</p>
+              <p className="font-semibold text-ink md:text-sm">{p.name}</p>
               <p className="font-mono text-xs text-muted">{p.project_code}</p>
             </div>
             <div>
@@ -445,7 +445,7 @@ function SaleList({ rows }: { rows: any[] }) {
     <RowTable cols={SALE_COLS} head={["สินค้า", "โปรเจกต์", "จำนวน", "วันที่ขาย", ""]}>
       {rows.map((s) => (
         <Row key={s.id} cols={SALE_COLS} href={`/stock-out/${s.id}`}>
-          <p className="font-semibold text-ink">{productLabel(s.products_mf)}</p>
+          <p className="font-semibold text-ink md:text-sm">{productLabel(s.products_mf)}</p>
           <p className="text-sm text-muted md:text-ink">{s.project_name || "-"}</p>
           <p className="text-sm tabular-nums text-ink">
             {s.quantity} {s.products_mf?.unit ?? ""}

@@ -119,10 +119,10 @@ export function ProjectForm({
     router.refresh();
   }
 
-  const field = "flex min-w-0 flex-col gap-1.5";
-  const label = "text-[13px] font-semibold text-ink";
+  const field = "flex min-w-0 flex-col gap-1";
+  const label = "text-[13px] font-semibold text-ink md:text-xs";
   const control =
-    "h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink placeholder:text-[#8793a2] focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] disabled:bg-gray-50";
+    "h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm placeholder:text-[#8793a2] focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] disabled:bg-gray-50";
   const hint = "text-xs text-muted";
 
   return (
@@ -146,7 +146,7 @@ export function ProjectForm({
           <label htmlFor="customer-search" className={label}>ลูกค้า *</label>
           {isEdit && hasLinkedRecords ? (
             <>
-              <div className="flex h-12 items-center rounded-[9px] border border-line bg-[#f7f9fb] px-3 text-base text-ink">
+              <div className="flex h-12 items-center rounded-[9px] border border-line bg-[#f7f9fb] px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm">
                 {selectedCustomer?.name ?? "-"}
               </div>
               <p className={hint}>เปลี่ยนลูกค้าไม่ได้ เพราะมีรายการรอส่ง/ขายออก/รอบส่งเชื่อมกับโปรเจกต์นี้แล้ว</p>
@@ -185,7 +185,7 @@ export function ProjectForm({
                         <button
                           type="button"
                           onClick={() => pickCustomer(c)}
-                          className="block min-h-[44px] w-full px-4 py-3 text-left text-base text-ink hover:bg-[#f0f8fc] active:bg-[#e7f4fc]"
+                          className="block min-h-[44px] w-full px-4 py-3 text-left text-base text-ink md:min-h-9 md:py-2 md:text-sm hover:bg-[#f0f8fc] active:bg-[#e7f4fc]"
                         >
                           {c.name}
                         </button>
@@ -268,7 +268,7 @@ export function ProjectForm({
             rows={3}
             value={values.notes}
             onChange={(e) => set("notes", e.target.value)}
-            className={`${control} h-auto py-3`}
+            className={`${control} h-auto py-3 md:h-auto md:py-2`}
             placeholder="รายละเอียดเพิ่มเติม (ถ้ามี)"
           />
         </div>
@@ -284,14 +284,14 @@ export function ProjectForm({
       )}
 
       <div className="fixed bottom-above-nav left-0 right-0 z-30 flex gap-2 border-t border-line bg-white p-3 md:static md:mt-6 md:justify-end md:border-t md:bg-transparent md:px-0 md:pb-0 md:pt-5">
-        <Link href={cancelHref} className="hidden min-h-[48px] items-center justify-center rounded-[9px] border border-line bg-white px-5 text-sm font-semibold text-ink hover:bg-[#f1f7fb] md:inline-flex">
+        <Link href={cancelHref} className="hidden min-h-[48px] items-center justify-center rounded-[9px] border border-line bg-white px-5 md:min-h-10 md:px-4 text-sm font-semibold text-ink hover:bg-[#f1f7fb] md:inline-flex">
           ยกเลิก
         </Link>
         <button
           type="submit"
           disabled={saving}
           aria-busy={saving}
-          className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[9px] border border-brand bg-brand px-6 text-base font-semibold text-white hover:bg-[#1676a8] disabled:cursor-not-allowed disabled:opacity-60 md:w-auto"
+          className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[9px] border border-brand bg-brand px-6 text-base font-semibold md:min-h-10 md:px-5 md:text-sm text-white hover:bg-[#1676a8] disabled:cursor-not-allowed disabled:opacity-60 md:w-auto"
         >
           {saving && <span aria-hidden className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
           {isEdit ? "บันทึกการแก้ไข" : duplicateWarning ? "ยืนยันสร้างโปรเจกต์" : "สร้างโปรเจกต์"}

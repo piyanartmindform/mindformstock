@@ -125,15 +125,17 @@ for (const path of ["/projects", `/projects/${ID.projectP1}`]) {
   });
 }
 
-test("project search controls are at least 48px tall (touch target)", async ({ page }) => {
+test("project search controls are touch sized on phones, compact on larger screens", async ({ page }) => {
+  // phones: 48px touch targets; tablet/desktop use the compact 40px size the owner asked for
+  const minH = test.info().project.name === "mobile" ? 48 : 40;
   await login(page, STAFF);
   await page.goto("/projects");
   for (const label of ["ค้นหาโปรเจกต์", "กรองสถานะ"]) {
     const box = await page.getByLabel(label).boundingBox();
-    expect(box?.height, label).toBeGreaterThanOrEqual(48);
+    expect(box?.height, label).toBeGreaterThanOrEqual(minH);
   }
   const btn = await page.getByRole("button", { name: "ค้นหา", exact: true }).boundingBox();
-  expect(btn?.height).toBeGreaterThanOrEqual(48);
+  expect(btn?.height).toBeGreaterThanOrEqual(minH);
 });
 
 test("project list shows real summary counts and no money figures (UX revision)", async ({ page }) => {

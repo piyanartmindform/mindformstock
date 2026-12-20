@@ -95,9 +95,9 @@ export function EmptyState({ children }: { children: React.ReactNode }) {
 
 // Button-like links in the prototype's style (min 44px tall on touch screens).
 export const btnPrimary =
-  "inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] border border-brand bg-brand px-4 text-sm font-semibold text-white hover:bg-[#1676a8] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#9dd8f4]";
+  "inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] border border-brand bg-brand px-4 md:min-h-9 md:px-3 text-sm font-semibold text-white hover:bg-[#1676a8] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#9dd8f4]";
 export const btnSecondary =
-  "inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] border border-line bg-white px-4 text-sm font-semibold text-ink hover:bg-[#f1f7fb] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#9dd8f4]";
+  "inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] border border-line bg-white px-4 md:min-h-9 md:px-3 text-sm font-semibold text-ink hover:bg-[#f1f7fb] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#9dd8f4]";
 export const linkText = "text-sm font-semibold text-[#1676a8] hover:underline";
 
 // Header + rows sharing one grid: stacked on mobile, table-like from md up (single DOM, no duplicate text).

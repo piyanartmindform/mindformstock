@@ -116,9 +116,9 @@ export function CustomerDetailActions({ customerName, isAdmin, customer }: Props
   }
 
   const input =
-    "w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 py-3 text-base text-ink focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
+    "w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 py-3 text-base text-ink md:py-2 md:text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
   const typeButton = (t: CustomerType) =>
-    `h-12 flex-1 rounded-[9px] border text-sm font-semibold ${
+    `h-12 flex-1 rounded-[9px] border text-sm font-semibold md:h-10 ${
       editCustomerType === t ? "border-brand bg-brand text-white" : "border-[#d5dee7] bg-white text-ink"
     }`;
   const contact = [customer?.contact_person, customer?.phone].filter(Boolean).join(" · ");
@@ -141,18 +141,18 @@ export function CustomerDetailActions({ customerName, isAdmin, customer }: Props
           !editing && (
             <>
               {isAdmin && (
-                <Link href={`/projects/new?customer=${customer.id}`} className={`${btnPrimary} h-12`}>
+                <Link href={`/projects/new?customer=${customer.id}`} className={`${btnPrimary} h-12 md:h-10`}>
                   + สร้างโปรเจกต์
                 </Link>
               )}
-              <button type="button" onClick={() => setEditing(true)} className={`${btnSecondary} h-12`}>
+              <button type="button" onClick={() => setEditing(true)} className={`${btnSecondary} h-12 md:h-10`}>
                 แก้ไขข้อมูล
               </button>
               <button
                 type="button"
                 onClick={handleDelete}
                 disabled={deleting}
-                className={`${btnSecondary} h-12 text-red-600 disabled:opacity-50`}
+                className={`${btnSecondary} h-12 md:h-10 text-red-600 disabled:opacity-50`}
               >
                 {deleting ? "กำลังลบ..." : "ลบ"}
               </button>
@@ -212,11 +212,11 @@ export function CustomerDetailActions({ customerName, isAdmin, customer }: Props
               <button
                 type="button"
                 onClick={() => { setEditing(false); setError(""); }}
-                className={`${btnSecondary} h-12`}
+                className={`${btnSecondary} h-12 md:h-10`}
               >
                 ยกเลิก
               </button>
-              <button type="button" onClick={handleSave} disabled={saving} className={`${btnPrimary} h-12 flex-1 disabled:opacity-50 md:flex-none`}>
+              <button type="button" onClick={handleSave} disabled={saving} className={`${btnPrimary} h-12 md:h-10 flex-1 disabled:opacity-50 md:flex-none`}>
                 {saving ? "กำลังบันทึก..." : "บันทึก"}
               </button>
             </div>

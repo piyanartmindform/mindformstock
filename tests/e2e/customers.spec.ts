@@ -81,6 +81,8 @@ test("list is paged 20 at a time and sorting keeps the filter", async ({ page })
 });
 
 test("CSV template and import sit in the secondary menu; controls are touch sized", async ({ page }) => {
+  // phones: 48px touch targets; tablet/desktop use the compact 40px size the owner asked for
+  const minH = test.info().project.name === "mobile" ? 48 : 40;
   await login(page, STAFF);
   await page.goto("/customers");
   await expect(page.getByRole("menuitem")).toHaveCount(0);
@@ -90,7 +92,7 @@ test("CSV template and import sit in the secondary menu; controls are touch size
   await expect(more).toHaveAttribute("aria-expanded", "true");
   for (const item of ["ดาวน์โหลดแม่แบบ CSV", "นำเข้ารายชื่อจาก CSV"]) {
     const box = await page.getByRole("menuitem", { name: item }).boundingBox();
-    expect(box?.height, item).toBeGreaterThanOrEqual(48);
+    expect(box?.height, item).toBeGreaterThanOrEqual(minH);
   }
   const download = page.waitForEvent("download");
   await page.getByRole("menuitem", { name: "ดาวน์โหลดแม่แบบ CSV" }).click();
@@ -98,7 +100,7 @@ test("CSV template and import sit in the secondary menu; controls are touch size
   await expect(page.getByRole("menu")).toHaveCount(0);
   for (const label of ["ค้นหาลูกค้า", "กรองประเภทลูกค้า", "เรียงลำดับ"]) {
     const box = await page.getByLabel(label).boundingBox();
-    expect(box?.height, label).toBeGreaterThanOrEqual(48);
+    expect(box?.height, label).toBeGreaterThanOrEqual(minH);
   }
 });
 

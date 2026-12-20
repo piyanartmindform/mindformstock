@@ -10,9 +10,6 @@ import { btnPrimary, btnSecondary } from "../../../ui";
 
 type Mode = null | "confirm" | "void";
 
-// compact from tablet up; phones keep the 44px touch size
-const btnP = `${btnPrimary} md:min-h-9 md:px-3`;
-const btnS = `${btnSecondary} md:min-h-9 md:px-3`;
 // own class string: btnSecondary's text colour would win over an added one (cn only joins classes)
 const btnDangerOutline =
   "inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-[9px] border border-[#f3c9c5] md:min-h-9 md:px-3 bg-white px-4 text-sm font-semibold text-[#b2433d] hover:bg-[#fdebe9] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#9dd8f4]";
@@ -63,14 +60,14 @@ export function QuotationActions({
     <div className="space-y-3">
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap md:justify-end">
         {status === "draft" && (
-          <Link href={`${base}/${quotationId}/edit`} className={btnS}>แก้ไขฉบับร่าง</Link>
+          <Link href={`${base}/${quotationId}/edit`} className={btnSecondary}>แก้ไขฉบับร่าง</Link>
         )}
         {canRevise && (
           <button
             type="button"
             disabled={busy}
             onClick={() => run("create_quotation_revision", { p_id: quotationId }, (d) => `${base}/${d.id}/edit`)}
-            className={btnS}
+            className={btnSecondary}
           >
             สร้างฉบับแก้ไข
           </button>
@@ -81,7 +78,7 @@ export function QuotationActions({
           </button>
         )}
         {canConfirm && (
-          <button type="button" onClick={() => { setMode("confirm"); setError(""); }} className={btnP}>
+          <button type="button" onClick={() => { setMode("confirm"); setError(""); }} className={btnPrimary}>
             {status === "superseded" ? "กลับมาใช้ฉบับนี้" : "ลูกค้ายืนยันฉบับนี้"}
           </button>
         )}
@@ -101,11 +98,11 @@ export function QuotationActions({
               disabled={busy}
               aria-busy={busy}
               onClick={() => run("confirm_quotation", { p_id: quotationId }, () => `${base}/${quotationId}?confirmed=1`)}
-              className={btnP}
+              className={btnPrimary}
             >
               ยืนยัน
             </button>
-            <button type="button" disabled={busy} onClick={() => setMode(null)} className={btnS}>ไม่ใช่ตอนนี้</button>
+            <button type="button" disabled={busy} onClick={() => setMode(null)} className={btnSecondary}>ไม่ใช่ตอนนี้</button>
           </div>
         </div>
       )}
@@ -143,7 +140,7 @@ export function QuotationActions({
             >
               ยืนยันการยกเลิก
             </button>
-            <button type="button" disabled={busy} onClick={() => setMode(null)} className={btnS}>ไม่ยกเลิก</button>
+            <button type="button" disabled={busy} onClick={() => setMode(null)} className={btnSecondary}>ไม่ยกเลิก</button>
           </div>
         </form>
       )}

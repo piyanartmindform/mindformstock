@@ -46,9 +46,6 @@ type UploadState = { name: string; status: "working" | "done" | "error"; message
 const control =
   "h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
 const label = "text-[13px] font-semibold text-ink md:text-xs";
-// compact buttons from tablet up; phones keep the 44px touch size
-const btnP = `${btnPrimary} md:min-h-9 md:px-3`;
-const btnS = `${btnSecondary} md:min-h-9 md:px-3`;
 const btnDanger =
   "inline-flex min-h-[44px] items-center justify-center whitespace-nowrap rounded-[9px] border border-[#b2433d] md:min-h-9 md:px-3 bg-[#b2433d] px-4 text-sm font-semibold text-white hover:bg-[#953630] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-[#9dd8f4] disabled:opacity-60";
 
@@ -283,22 +280,22 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
           )}
         </div>
         <div className="flex flex-wrap gap-2 xl:shrink-0 xl:justify-end">
-          <OpenDocumentButton path={doc.storage_path} className={btnS} label={`เปิดไฟล์ ${doc.file_name}`} />
+          <OpenDocumentButton path={doc.storage_path} className={btnSecondary} label={`เปิดไฟล์ ${doc.file_name}`} />
           {!isArchived && IMPORTABLE.includes(doc.file_kind) && (
-            <Link href={`/projects/${projectId}/documents/${doc.id}/import`} className={btnP}>นำเข้าเป็นใบเสนอราคา</Link>
+            <Link href={`/projects/${projectId}/documents/${doc.id}/import`} className={btnPrimary}>นำเข้าเป็นใบเสนอราคา</Link>
           )}
           {!isArchived && (
             <>
-              <button type="button" onClick={() => setMode(mode === "link" ? null : "link")} className={btnS} aria-expanded={mode === "link"}>
+              <button type="button" onClick={() => setMode(mode === "link" ? null : "link")} className={btnSecondary} aria-expanded={mode === "link"}>
                 ผูกใบเสนอราคา
               </button>
-              <button type="button" onClick={() => setMode(mode === "archive" ? null : "archive")} className={btnS} aria-expanded={mode === "archive"}>
+              <button type="button" onClick={() => setMode(mode === "archive" ? null : "archive")} className={btnSecondary} aria-expanded={mode === "archive"}>
                 เก็บถาวร
               </button>
             </>
           )}
           {isArchived && (
-            <button type="button" disabled={busy} onClick={() => run("restore_project_document", { p_id: doc.id })} className={btnS}>
+            <button type="button" disabled={busy} onClick={() => run("restore_project_document", { p_id: doc.id })} className={btnSecondary}>
               นำกลับมา
             </button>
           )}
@@ -319,7 +316,7 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
               ))}
             </select>
           </div>
-          <button type="button" disabled={busy} onClick={() => run("link_project_document", { p_id: doc.id, p_quotation_id: linkTo || null })} className={btnP}>
+          <button type="button" disabled={busy} onClick={() => run("link_project_document", { p_id: doc.id, p_quotation_id: linkTo || null })} className={btnPrimary}>
             บันทึก
           </button>
         </div>
@@ -345,7 +342,7 @@ function DocItem({ doc, projectId, quotes, people }: { doc: DocRow; projectId: s
             >
               ยืนยันเก็บถาวร
             </button>
-            <button type="button" onClick={() => setMode(null)} className={btnS}>ไม่เก็บ</button>
+            <button type="button" onClick={() => setMode(null)} className={btnSecondary}>ไม่เก็บ</button>
           </div>
         </div>
       )}

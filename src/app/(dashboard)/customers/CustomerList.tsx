@@ -80,7 +80,7 @@ interface ImportRow {
 type Message = { type: "success" | "error"; text: string };
 
 const input =
-  "w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 py-3 text-base text-ink placeholder:text-[#8793a2] focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
+  "w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 py-3 text-base text-ink md:py-2 md:text-sm placeholder:text-[#8793a2] focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
 
 // Page heading with "+ เพิ่มลูกค้า" and a secondary "เพิ่มเติม" menu (CSV template / import),
 // plus the add form and the import review. Saved changes refresh the server-rendered list and counts.
@@ -281,7 +281,7 @@ export function CustomerToolbar({ customers }: { customers: { id: string; name: 
   }
 
   const typeButton = (t: CustomerType) =>
-    `h-12 flex-1 rounded-[9px] border text-sm font-semibold ${
+    `h-12 flex-1 rounded-[9px] border text-sm font-semibold md:h-10 ${
       newCustomerType === t ? "border-brand bg-brand text-white" : "border-[#d5dee7] bg-white text-ink"
     }`;
 
@@ -301,7 +301,7 @@ export function CustomerToolbar({ customers }: { customers: { id: string; name: 
                 setMessage(null);
               }}
               aria-expanded={showAdd}
-              className={`${btnPrimary} h-12 flex-1 md:flex-none`}
+              className={`${btnPrimary} h-12 md:h-10 flex-1 md:flex-none`}
             >
               + เพิ่มลูกค้า
             </button>
@@ -312,7 +312,7 @@ export function CustomerToolbar({ customers }: { customers: { id: string; name: 
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 disabled={importing || !!pendingImport}
-                className={`${btnSecondary} h-12 disabled:opacity-50`}
+                className={`${btnSecondary} h-12 md:h-10 disabled:opacity-50`}
               >
                 {importing ? "กำลังอ่านไฟล์..." : "เพิ่มเติม"}
                 <svg aria-hidden className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -325,7 +325,7 @@ export function CustomerToolbar({ customers }: { customers: { id: string; name: 
                   aria-label="เพิ่มเติม"
                   className="absolute right-0 z-30 mt-1.5 w-60 overflow-hidden rounded-[11px] border border-line bg-white py-1 shadow-lg"
                 >
-                  <button type="button" role="menuitem" onClick={handleDownloadTemplate} className="block min-h-[48px] w-full px-4 text-left text-sm text-ink hover:bg-[#f0f8fc]">
+                  <button type="button" role="menuitem" onClick={handleDownloadTemplate} className="block min-h-[48px] w-full px-4 text-left text-sm md:min-h-10 text-ink hover:bg-[#f0f8fc]">
                     ดาวน์โหลดแม่แบบ CSV
                   </button>
                   <button
@@ -335,7 +335,7 @@ export function CustomerToolbar({ customers }: { customers: { id: string; name: 
                       setMenuOpen(false);
                       fileInputRef.current?.click();
                     }}
-                    className="block min-h-[48px] w-full px-4 text-left text-sm text-ink hover:bg-[#f0f8fc]"
+                    className="block min-h-[48px] w-full px-4 text-left text-sm md:min-h-10 text-ink hover:bg-[#f0f8fc]"
                   >
                     นำเข้ารายชื่อจาก CSV
                   </button>
@@ -373,7 +373,7 @@ export function CustomerToolbar({ customers }: { customers: { id: string; name: 
                   value={row.matchTarget}
                   onChange={(e) => updateMatchTarget(idx, e.target.value)}
                   aria-label={`จับคู่ ${row.name}`}
-                  className="h-11 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]"
+                  className="h-11 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-sm md:h-10 focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]"
                 >
                   <option value="">— สร้างเป็นลูกค้าใหม่ —</option>
                   {mappingOptions.map((n) => (
@@ -387,7 +387,7 @@ export function CustomerToolbar({ customers }: { customers: { id: string; name: 
             ))}
           </div>
           <div className="mt-4 flex gap-2">
-            <button type="button" onClick={handleConfirmImport} disabled={confirmingImport} className={`${btnPrimary} h-12 flex-1 disabled:opacity-50 md:flex-none`}>
+            <button type="button" onClick={handleConfirmImport} disabled={confirmingImport} className={`${btnPrimary} h-12 md:h-10 flex-1 disabled:opacity-50 md:flex-none`}>
               {confirmingImport ? "กำลังนำเข้า..." : `ยืนยันนำเข้า (${pendingImport.length})`}
             </button>
             <button
@@ -396,7 +396,7 @@ export function CustomerToolbar({ customers }: { customers: { id: string; name: 
                 setPendingImport(null);
               }}
               disabled={confirmingImport}
-              className={`${btnSecondary} h-12 disabled:opacity-50`}
+              className={`${btnSecondary} h-12 md:h-10 disabled:opacity-50`}
             >
               ยกเลิก
             </button>
@@ -448,10 +448,10 @@ export function CustomerToolbar({ customers }: { customers: { id: string; name: 
               <p role="alert" className="text-sm text-[#9b2f29] md:col-span-2">{addError}</p>
             )}
             <div className="flex gap-2 md:col-span-2 md:justify-end">
-              <button type="button" onClick={() => setShowAdd(false)} className={`${btnSecondary} h-12`}>
+              <button type="button" onClick={() => setShowAdd(false)} className={`${btnSecondary} h-12 md:h-10`}>
                 ยกเลิก
               </button>
-              <button type="submit" disabled={adding} className={`${btnPrimary} h-12 flex-1 disabled:opacity-50 md:flex-none`}>
+              <button type="submit" disabled={adding} className={`${btnPrimary} h-12 md:h-10 flex-1 disabled:opacity-50 md:flex-none`}>
                 {adding ? "กำลังบันทึก..." : "บันทึกลูกค้า"}
               </button>
             </div>

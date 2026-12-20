@@ -214,7 +214,7 @@ export default async function ProjectDetailPage({
               key={key}
               href={key === "overview" ? `/projects/${project.id}` : `/projects/${project.id}?tab=${key}`}
               aria-current={active ? "page" : undefined}
-              className={`flex min-h-[48px] shrink-0 items-center gap-1.5 border-b-[3px] px-4 text-sm ${
+              className={`flex min-h-[48px] shrink-0 items-center gap-1.5 border-b-[3px] px-4 text-sm md:min-h-10 md:px-3 ${
                 active ? "border-brand font-bold text-[#1677a9]" : "border-transparent font-medium text-muted hover:text-ink"
               }`}
             >
