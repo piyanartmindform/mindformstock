@@ -12,7 +12,13 @@
 --   * an import ALWAYS creates a draft (new set, or a new revision of an existing set); confirming stays manual
 --
 -- File path in the bucket: <project_id>/<sha256>.<ext>  -> the same file twice in one project is refused, and an
--- object can never be overwritten.
+-- object can never be overwritten. The app re-hashes the stored object on the server (src/app/api/documents/register)
+-- before it records it, so a file left behind by a dropped upload is recorded only if its bytes match its SHA-256.
+--
+-- Imports: the document row is locked for the whole import, so two imports of the same document run one after the
+-- other (no deadlock, no half-made state); p_request_id makes a repeated call (retry after a dropped connection,
+-- double submit) return the draft it already made. The totals printed in the source document are compared with the
+-- totals the database computes; differences are stored with the extraction as warnings.
 
 begin;
 
@@ -60,6 +66,7 @@ create table if not exists document_extractions_mf (
   input_tokens    int,
   output_tokens   int,
   est_cost_usd    numeric(10,4),
+  request_id      uuid unique,                         -- idempotency key of the import call
   created_by      uuid,
   created_at      timestamptz not null default now(),
   constraint document_extractions_mf_ai_fields_ck check (
@@ -187,11 +194,17 @@ begin
     raise exception 'ขนาดไฟล์ในที่จัดเก็บไม่ตรงกับไฟล์ที่เลือก กรุณาอัปโหลดใหม่' using errcode = 'P0001';
   end if;
 
-  insert into project_documents_mf (project_id, quotation_id, doc_type, file_kind, mime_type, file_name, size_bytes,
-                                    sha256, storage_path, note, uploaded_by)
-  values (p_project_id, p_quotation_id, coalesce(nullif(p_doc_type, ''), 'sales_quote'), v_kind, p_mime_type,
-          btrim(p_file_name), p_size_bytes, v_sha, v_path, nullif(btrim(coalesce(p_note, '')), ''), auth.uid())
-  returning id into v_id;
+  begin
+    insert into project_documents_mf (project_id, quotation_id, doc_type, file_kind, mime_type, file_name, size_bytes,
+                                      sha256, storage_path, note, uploaded_by)
+    values (p_project_id, p_quotation_id, coalesce(nullif(p_doc_type, ''), 'sales_quote'), v_kind, p_mime_type,
+            btrim(p_file_name), p_size_bytes, v_sha, v_path, nullif(btrim(coalesce(p_note, '')), ''), auth.uid())
+    returning id into v_id;
+  exception when unique_violation then
+    -- the same file registered at the same moment from another tab or device: one wins, this one is told why
+    raise exception 'ไฟล์นี้มีในโปรเจกต์แล้ว (เพิ่งมีการอัปโหลดไฟล์เดียวกันพร้อมกัน)' using errcode = 'P0001',
+      hint = 'เปิดไฟล์เดิมจากแท็บเอกสาร';
+  end;
   return jsonb_build_object('id', v_id, 'storage_path', v_path);
 end $$;
 
@@ -241,13 +254,21 @@ begin
   return jsonb_build_object('id', p_id);
 end $$;
 
+-- money as Thai readers expect it: 1,234.50
+create or replace function mf_baht_text(p numeric) returns text
+language sql immutable as $$ select to_char(p, 'FM999,999,999,999,990.00') $$;
+revoke all on function mf_baht_text(numeric) from public, anon, authenticated;
+
 -- Import a spreadsheet (already read and mapped in the browser) as a DRAFT:
 --   p_base_quotation_id null -> new set named p_series_name (revision 0)
 --   p_base_quotation_id set  -> new revision (draft) of that quotation's set, replacing the copied items
 -- Uses the 2A functions for all quotation rules (validation, totals, numbers, locks, history).
+-- p_document_totals: totals printed in the source document {subtotal, vat, total} (each optional, 2 dp), compared
+-- here with the totals the database computed for the draft. p_request_id: idempotency key (see header).
 create or replace function import_quotation_from_document(
   p_document_id uuid, p_base_quotation_id uuid, p_series_name text, p_header jsonb, p_items jsonb,
-  p_source jsonb default '{}'::jsonb, p_warnings jsonb default '[]'::jsonb
+  p_source jsonb default '{}'::jsonb, p_warnings jsonb default '[]'::jsonb,
+  p_document_totals jsonb default null, p_request_id uuid default null
 ) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
@@ -257,11 +278,35 @@ declare
   v_base quotations_mf%rowtype;
   v_header jsonb := coalesce(p_header, '{}'::jsonb);
   v_ext uuid;
+  v_prev document_extractions_mf%rowtype;
+  v_doc_totals jsonb := coalesce(p_document_totals, '{}'::jsonb);
+  v_sys jsonb;
+  v_check jsonb := '{}'::jsonb;
+  v_warnings jsonb := coalesce(p_warnings, '[]'::jsonb);
+  v_key text;
+  v_label text;
+  v_doc numeric;
+  v_ours numeric;
+  v_mismatch boolean := false;
+  v_total_warnings jsonb := '[]'::jsonb;
 begin
   perform mf_require_quotation_admin();
-  select * into d from project_documents_mf where id = p_document_id for share;
+  -- FOR UPDATE: imports of the same document queue here, one at a time. FOR SHARE let two calls run side by side:
+  -- a repeated request could not see the first one's record (raw unique-key error instead of its draft), and two
+  -- first imports could deadlock when both linked the document.
+  select * into d from project_documents_mf where id = p_document_id for update;
   if d.id is null then
     raise exception 'ไม่พบเอกสาร' using errcode = 'P0001';
+  end if;
+  if p_request_id is not null then
+    select * into v_prev from document_extractions_mf where request_id = p_request_id;
+    if v_prev.id is not null then
+      if v_prev.document_id <> d.id then
+        raise exception 'รหัสคำขอนำเข้านี้ถูกใช้กับเอกสารอื่นแล้ว' using errcode = 'P0001';
+      end if;
+      -- the same import sent again: hand back what it already made
+      return jsonb_build_object('quotation_id', v_prev.quotation_id, 'extraction_id', v_prev.id, 'repeated', true);
+    end if;
   end if;
   if d.archived_at is not null then
     raise exception 'เอกสารนี้ถูกเก็บถาวร นำกลับมาก่อนจึงนำเข้าได้' using errcode = 'P0001';
@@ -272,6 +317,13 @@ begin
   end if;
   if p_warnings is not null and jsonb_typeof(p_warnings) <> 'array' then
     raise exception 'warnings ต้องเป็น array' using errcode = 'P0001';
+  end if;
+  if jsonb_typeof(v_doc_totals) <> 'object'
+     or exists (select 1 from jsonb_each(v_doc_totals) e
+                where e.key not in ('subtotal', 'vat', 'total')
+                   or jsonb_typeof(e.value) <> 'string'
+                   or (e.value #>> '{}') !~ '^-?[0-9]{1,12}(\.[0-9]{1,2})?$') then
+    raise exception 'ยอดจากเอกสารต้นฉบับไม่ถูกต้อง (รับ subtotal, vat, total เป็นตัวเลข 2 ตำแหน่ง)' using errcode = 'P0001';
   end if;
 
   if p_base_quotation_id is null then
@@ -288,31 +340,49 @@ begin
     perform save_quotation_draft(v_q, null, null, v_header, p_items);
   end if;
 
-  insert into document_extractions_mf (document_id, method, status, source, result, warnings, quotation_id, created_by)
+  -- compare the document's own totals with what the database computed for the draft
+  select jsonb_build_object('subtotal', subtotal, 'vat', vat_amount, 'total', total) into v_sys from quotations_mf where id = v_q;
+  for v_key, v_label in select * from (values ('subtotal', 'ยอดก่อน VAT'), ('vat', 'VAT'), ('total', 'ยอดสุทธิ')) t(k, l) loop
+    if v_doc_totals ? v_key then
+      v_doc := (v_doc_totals->>v_key)::numeric;
+      v_ours := (v_sys->>v_key)::numeric;
+      v_check := v_check || jsonb_build_object(v_key, jsonb_build_object('document', v_doc, 'system', v_ours, 'difference', v_ours - v_doc));
+      if v_doc <> v_ours then
+        v_mismatch := true;
+        v_total_warnings := v_total_warnings || jsonb_build_array(format('%s ในเอกสารต้นฉบับ %s ไม่ตรงกับที่ระบบคำนวณ %s (ต่าง %s)',
+                                               v_label, mf_baht_text(v_doc), mf_baht_text(v_ours), mf_baht_text(v_ours - v_doc)));
+      end if;
+    end if;
+  end loop;
+  v_warnings := v_total_warnings || v_warnings; -- totals first: the most important thing to check
+
+  insert into document_extractions_mf (document_id, method, status, source, result, warnings, quotation_id, request_id, created_by)
   values (d.id, v_method, 'applied', coalesce(p_source, '{}'::jsonb),
-          jsonb_build_object('header', v_header, 'items', p_items), coalesce(p_warnings, '[]'::jsonb), v_q, auth.uid())
+          jsonb_build_object('header', v_header, 'items', p_items,
+                             'totals_check', jsonb_build_object('compared', v_check, 'system', v_sys, 'mismatch', v_mismatch)),
+          v_warnings, v_q, p_request_id, auth.uid())
   returning id into v_ext;
 
   insert into quotation_events_mf (quotation_id, action, actor, detail)
   values (v_q, 'imported', auth.uid(),
           jsonb_build_object('document_id', d.id, 'file_name', d.file_name, 'extraction_id', v_ext,
-                             'warnings', jsonb_array_length(coalesce(p_warnings, '[]'::jsonb))));
+                             'warnings', jsonb_array_length(v_warnings), 'totals_mismatch', v_mismatch));
 
   if d.quotation_id is null then
     update project_documents_mf set quotation_id = v_q where id = d.id;
   end if;
-  return jsonb_build_object('quotation_id', v_q, 'extraction_id', v_ext);
+  return jsonb_build_object('quotation_id', v_q, 'extraction_id', v_ext, 'totals_mismatch', v_mismatch);
 end $$;
 
 revoke all on function register_project_document(uuid, text, text, bigint, text, text, uuid, text) from public, anon;
 revoke all on function archive_project_document(uuid, text) from public, anon;
 revoke all on function restore_project_document(uuid) from public, anon;
 revoke all on function link_project_document(uuid, uuid) from public, anon;
-revoke all on function import_quotation_from_document(uuid, uuid, text, jsonb, jsonb, jsonb, jsonb) from public, anon;
+revoke all on function import_quotation_from_document(uuid, uuid, text, jsonb, jsonb, jsonb, jsonb, jsonb, uuid) from public, anon;
 grant execute on function register_project_document(uuid, text, text, bigint, text, text, uuid, text) to authenticated;
 grant execute on function archive_project_document(uuid, text) to authenticated;
 grant execute on function restore_project_document(uuid) to authenticated;
 grant execute on function link_project_document(uuid, uuid) to authenticated;
-grant execute on function import_quotation_from_document(uuid, uuid, text, jsonb, jsonb, jsonb, jsonb) to authenticated;
+grant execute on function import_quotation_from_document(uuid, uuid, text, jsonb, jsonb, jsonb, jsonb, jsonb, uuid) to authenticated;
 
 commit;

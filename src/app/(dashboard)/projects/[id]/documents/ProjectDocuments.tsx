@@ -99,17 +99,27 @@ export function ProjectDocuments({
     if (upErr && !/exists|duplicate/i.test(upErr.message)) {
       return set({ status: "error", message: `อัปโหลดไม่สำเร็จ: ${upErr.message}` });
     }
-    const { error } = await supabase.rpc("register_project_document", {
-      p_project_id: projectId,
-      p_file_name: file.name,
-      p_mime_type: checked.mime,
-      p_size_bytes: file.size,
-      p_sha256: sha,
-      p_doc_type: docType,
-      p_quotation_id: quoteId || null,
-      p_note: note.trim() || null,
+    // recorded by the server only after it re-hashes the stored object (also covers a retry that found the file
+    // already stored: it must be the same bytes, not a broken leftover)
+    set({ message: "กำลังตรวจความถูกต้องของไฟล์ (SHA-256)…" });
+    const res = await fetch("/api/documents/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: projectId,
+        file_name: file.name,
+        mime_type: checked.mime,
+        size_bytes: file.size,
+        sha256: sha,
+        doc_type: docType,
+        quotation_id: quoteId || null,
+        note: note.trim() || null,
+      }),
     });
-    if (error) return set({ status: "error", message: friendlyDbError(error) });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      return set({ status: "error", message: body?.error ?? `บันทึกไม่สำเร็จ (${res.status})` });
+    }
     set({
       status: "done",
       message: elsewhere

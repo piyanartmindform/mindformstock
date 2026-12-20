@@ -157,7 +157,7 @@ test("admin: Excel -> draft quotation with column mapping, then CSV -> next revi
   await expect(page.locator("#map-description")).toHaveValue("2");
   await expect(page.locator("#map-unit_price")).toHaveValue("5");
   await expect(page.getByTestId("import-summary")).toHaveText("นำเข้า 3 รายการ · ข้าม 6 แถว");
-  await expect(page.locator('li[data-row="10"]')).toContainText("ราคาต่อหน่วยไม่ใช่ตัวเลข");
+  await expect(page.locator('li[data-row="10"]')).toContainText('ราคาต่อหน่วย "สอบถาม" อ่านเป็นตัวเลขไม่ได้');
   await expect(page.locator('li[data-row="6"]')).toContainText("งานเฟอร์นิเจอร์");
 
   // the user decides: drop the installation row, then put it back
@@ -177,13 +177,20 @@ test("admin: Excel -> draft quotation with column mapping, then CSV -> next revi
 
   await page.getByLabel("ชื่อชุดใบเสนอราคา *").fill("งานหลักจากไฟล์");
   await page.getByLabel("เลขที่เอกสาร *").fill(`QT-IMP-${stamp}`);
-  await expect(page.getByText("฿53,502.14")).toBeVisible(); // same grand total as the file's own summary row
+  await expect(page.getByText("฿53,502.14").first()).toBeVisible(); // same grand total as the file's own summary row
+  // the file's own summary rows (12-14) are read and match what the system computes
+  const check = page.getByTestId("totals-check");
+  await expect(check.locator("#src-subtotal")).toHaveValue("50002");
+  await expect(check.locator("#src-vat")).toHaveValue("3500.14");
+  await expect(check.locator("#src-total")).toHaveValue("53502.14");
+  for (const k of ["subtotal", "vat", "total"]) await expect(check.locator(`[data-check="${k}"]`)).toContainText("✓ ตรงกัน");
+  await expect(page.getByTestId("totals-mismatch")).toHaveCount(0);
   await page.getByRole("button", { name: "สร้างฉบับร่างจาก 3 รายการ" }).click();
 
   // lands on the DRAFT with an import notice; value of the project is untouched
   await expect(page).toHaveURL(/\/quotes\/[0-9a-f-]{36}\?imported=1$/);
   await expect(page.getByText(/นำเข้า 3 รายการจาก .quote-th\.xlsx. เป็นฉบับร่างแล้ว/)).toBeVisible();
-  await expect(page.getByText("แถว 10: ราคาต่อหน่วยไม่ใช่ตัวเลข")).toBeVisible();
+  await expect(page.getByText('แถว 10: ราคาต่อหน่วย "สอบถาม" อ่านเป็นตัวเลขไม่ได้').first()).toBeVisible();
   await expect(page.getByText("ฉบับร่าง").first()).toBeVisible();
   await expect(page.getByText("นำเข้ารายการจากไฟล์")).toBeVisible();
   await expect(page.getByText("quote-th.xlsx · ใช้นำเข้ารายการ")).toBeVisible();
@@ -198,8 +205,12 @@ test("admin: Excel -> draft quotation with column mapping, then CSV -> next revi
     ["ค่าติดตั้งและขนส่ง", "งานติดตั้ง", 1, 3000],
   ]);
   expect((await rest<any[]>(`project_values_mf?project_id=eq.${pid}`)).length).toBe(0);
-  const [ex] = await rest<any[]>(`document_extractions_mf?quotation_id=eq.${qid1}&select=method,status,source`);
+  const [ex] = await rest<any[]>(`document_extractions_mf?quotation_id=eq.${qid1}&select=method,status,source,result,request_id`);
   expect(ex).toMatchObject({ method: "excel", status: "applied" });
+  expect(ex.request_id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(ex.result.totals_check.mismatch).toBe(false);
+  expect(Object.keys(ex.result.totals_check.compared).sort()).toEqual(["subtotal", "total", "vat"]);
+  await expect(page.getByTestId("import-review")).toContainText("✓ ตรง");
   expect(ex.source.header_row).toBe(4);
   const [doc] = await rest<any[]>(`project_documents_mf?project_id=eq.${pid}&file_name=eq.quote-th.xlsx&select=quotation_id`);
   expect(doc.quotation_id).toBe(qid1);
@@ -216,9 +227,28 @@ test("admin: Excel -> draft quotation with column mapping, then CSV -> next revi
   await expect(page.getByTestId("import-summary")).toHaveText("นำเข้า 3 รายการ · ข้าม 0 แถว");
   await page.getByLabel("นำเข้าเป็น").selectOption({ label: `งานหลักจากไฟล์ — ฉบับแก้ไขต่อจาก QT-IMP-${stamp} Rev.0` });
   await expect(page.getByLabel("เลขที่เอกสาร *")).toHaveCount(0);
+  // this CSV has no summary rows: nothing to compare until the user types the document's total
+  await expect(page.getByTestId("totals-check").locator('[data-check="total"]')).toContainText("ไม่ได้เทียบ");
+  await page.locator("#src-total").fill("53,000.00");
+  const mismatch = page.getByTestId("totals-mismatch");
+  await expect(mismatch).toContainText("ยอดสุทธิ: เอกสาร ฿53,000.00 · ระบบคำนวณ ฿53,502.14");
+  await expect(page.getByTestId("totals-check").locator('[data-check="total"]')).toContainText("✕ ไม่ตรง (ต่าง +฿502.14)");
+  // a mismatch can't be imported by accident: it needs an explicit tick
+  await page.getByRole("button", { name: "สร้างฉบับร่างจาก 3 รายการ" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "ติ๊กยืนยัน" })).toBeVisible();
+  expect((await rest<any[]>(`quotations_mf?project_id=eq.${pid}&select=id`)).length).toBe(1);
+  await page.getByLabel("ตรวจแล้ว ยืนยันนำเข้าแม้ยอดไม่ตรง").check();
   await page.getByRole("button", { name: "สร้างฉบับร่างจาก 3 รายการ" }).click();
   await expect(page).toHaveURL(/\?imported=1$/);
   const qid2 = page.url().match(/quotes\/([0-9a-f-]{36})/)![1];
+  // kept for later review: stored by the database, shown on the quotation without the ?imported notice
+  const [ex2] = await rest<any[]>(`document_extractions_mf?quotation_id=eq.${qid2}&select=warnings,result`);
+  expect(ex2.result.totals_check.mismatch).toBe(true);
+  expect(ex2.warnings[0]).toBe("ยอดสุทธิ ในเอกสารต้นฉบับ 53,000.00 ไม่ตรงกับที่ระบบคำนวณ 53,502.14 (ต่าง 502.14)");
+  await page.goto(`/projects/${pid}/quotes/${qid2}`);
+  await expect(page.getByRole("alert").filter({ hasText: "ยอดตอนนำเข้าไม่ตรงกับเอกสารต้นฉบับ" })).toBeVisible();
+  await expect(page.getByTestId("import-review")).toContainText("✕ ต่าง ฿502.14");
+  await expect(page.getByTestId("import-review")).toContainText("ยอดสุทธิ ในเอกสารต้นฉบับ 53,000.00");
   const [q2] = await rest<any[]>(`quotations_mf?id=eq.${qid2}&select=status,revision_no,doc_no,subtotal`);
   expect(q2).toMatchObject({ status: "draft", revision_no: 1, doc_no: `QT-IMP-${stamp}` });
   expect(Number(q2.subtotal)).toBe(50002);
@@ -232,6 +262,38 @@ test("admin: Excel -> draft quotation with column mapping, then CSV -> next revi
   const opt = page.getByLabel("นำเข้าเป็น").locator("option", { hasText: "งานหลักจากไฟล์" });
   await expect(opt).toBeDisabled();
   await expect(opt).toContainText("มีฉบับร่าง Rev.1 อยู่แล้ว");
+});
+
+test("admin: a file left in storage by a dropped upload is recorded only if its SHA-256 matches", async ({ page }) => {
+  desktopOnly();
+  test.setTimeout(90_000);
+  const pid = await freshProject(`งานอัปโหลดซ้ำ E2E ${Date.now()}`);
+  const put = (path: string, bytes: Buffer, type: string) =>
+    fetch(`${api()}/storage/v1/object/project-docs/${path}`, { method: "POST", headers: { ...service(), "Content-Type": type }, body: new Uint8Array(bytes) });
+  const pdf = readFileSync(`${FIX}/drawing.pdf`);
+  const png = readFileSync(`${FIX}/site-photo.png`);
+  const shaOf = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+  // 1) the upload reached storage but the connection dropped before it was recorded: same bytes -> recorded
+  expect((await put(`${pid}/${shaOf(pdf)}.pdf`, pdf, "application/pdf")).ok).toBe(true);
+  // 2) something else sits under the photo's name (broken or wrong bytes) -> must not be recorded as the photo
+  const broken = Buffer.from(png);
+  broken[broken.length - 1] ^= 0xff; // same size, one byte different
+  expect((await put(`${pid}/${shaOf(png)}.png`, broken, "image/png")).ok).toBe(true);
+
+  await login(page, ADMIN);
+  await page.goto(`/projects/${pid}?tab=documents`);
+  await upload(page, "drawing.pdf");
+  await expect(page.getByText("บันทึกแล้ว").first()).toBeVisible();
+  await upload(page, "site-photo.png");
+  await expect(page.getByText(/ตรวจ SHA-256 ไม่ผ่าน/)).toBeVisible();
+  const rows = await rest<any[]>(`project_documents_mf?project_id=eq.${pid}&select=file_name,sha256`);
+  expect(rows).toEqual([{ file_name: "drawing.pdf", sha256: shaOf(pdf) }]);
+
+  // the route itself: signed out -> 401; nonsense input -> 400
+  const anon = await fetch(new URL("/api/documents/register", page.url()), { method: "POST", body: "{}" });
+  expect(anon.status).toBe(401);
+  const bad = await page.request.post("/api/documents/register", { data: { project_id: pid, sha256: "x", mime_type: "application/pdf", size_bytes: 1 } });
+  expect(bad.status()).toBe(400);
 });
 
 test("staff and anonymous: the storage bucket and document functions refuse them", async () => {

@@ -2,14 +2,21 @@
 //   XLSX = a ZIP of XML files -> unzip with DecompressionStream("deflate-raw"), read the XML with small regexes
 //   CSV  = RFC 4180 (quoted fields, "" escapes, CR/LF), delimiter , ; or tab; UTF-8 (with/without BOM) or Thai
 //          Windows-874 as saved by older Excel
-// Values come back as text exactly as stored (numbers unformatted); mapping/number parsing is done elsewhere.
-// Limits keep a hostile or huge file from freezing the page.
+// Values come back as text (numeric cells as the 15-digit number Excel shows, without formatting); mapping and
+// number parsing are done elsewhere.
+// Limits keep a hostile or huge file (zip bomb, millions of cells) from freezing the page, phones included:
+// the work stops as soon as a limit is passed, and anything left out is reported in `notes`.
+import { excelNumberText } from "@/lib/importMapping";
 
-export type Sheet = { name: string; rows: string[][] };
+export type Sheet = { name: string; rows: string[][]; notes: string[] };
 
-export const MAX_ROWS = 5000;
+export const MAX_ROWS = 2000; // rows with data, per sheet (a quotation is far smaller)
 export const MAX_COLS = 60;
-const MAX_ENTRY_BYTES = 60 * 1024 * 1024; // uncompressed size of one XML part
+export const MAX_CELL_CHARS = 1000;
+export const MAX_SHEETS = 20;
+export const MAX_SHARED_STRINGS = 100_000;
+export const MAX_PART_BYTES = 16 * 1024 * 1024; // uncompressed size of one XML part
+export const MAX_TOTAL_BYTES = 40 * 1024 * 1024; // uncompressed bytes read from one file, all parts together
 
 export class SheetError extends Error {}
 
@@ -24,7 +31,7 @@ export function decodeText(bytes: Uint8Array): string {
   }
 }
 
-export function parseCsv(text: string): string[][] {
+export function parseCsv(text: string, notes: string[] = []): string[][] {
   const firstLine = text.slice(0, text.search(/\r?\n|$/));
   const delim = [",", ";", "\t"].map((d) => [d, firstLine.split(d).length] as const).sort((a, b) => b[1] - a[1])[0][0];
   const rows: string[][] = [];
@@ -50,14 +57,15 @@ export function parseCsv(text: string): string[][] {
       rows.push(row);
       row = [];
       cell = "";
-      if (rows.length > MAX_ROWS) throw new SheetError(`ไฟล์มีมากกว่า ${MAX_ROWS} แถว`);
+      if (rows.length > MAX_ROWS && rows[rows.length - 1].some((c) => c.trim() !== ""))
+        throw new SheetError(`ไฟล์มีข้อมูลมากกว่า ${MAX_ROWS} แถว — แยกไฟล์ให้เล็กลงก่อนนำเข้า`);
     } else cell += ch;
   }
   if (cell !== "" || row.length) {
     row.push(cell);
     rows.push(row);
   }
-  return trimRows(rows);
+  return limitCells(trimRows(rows), notes);
 }
 
 // ---------- XLSX ----------
@@ -92,13 +100,21 @@ function readZipDirectory(buf: Uint8Array): Map<string, ZipEntry> {
   return out;
 }
 
-async function readZipText(buf: Uint8Array, e: ZipEntry): Promise<string> {
-  if (e.size > MAX_ENTRY_BYTES) throw new SheetError("ไฟล์ Excel ใหญ่เกินกว่าจะอ่านได้");
+const TOO_BIG = "ไฟล์ Excel มีข้อมูลมากเกินกว่าจะอ่านบนหน้าเว็บได้ — ลบชีตหรือแถวที่ไม่ใช้ หรือบันทึกเป็น CSV เฉพาะตารางรายการ";
+
+// budget = bytes still allowed for this file (shared by all parts), checked while inflating
+async function readZipText(buf: Uint8Array, e: ZipEntry, budget: { left: number }): Promise<string> {
+  const cap = Math.min(MAX_PART_BYTES, budget.left);
+  if (e.size > cap) throw new SheetError(TOO_BIG);
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   if (dv.getUint32(e.offset, true) !== 0x04034b50) throw new SheetError("ไฟล์ Excel เสียหาย");
   const start = e.offset + 30 + dv.getUint16(e.offset + 26, true) + dv.getUint16(e.offset + 28, true);
   const data = buf.subarray(start, start + e.compSize);
-  if (e.method === 0) return new TextDecoder().decode(data);
+  if (e.method === 0) {
+    if (data.length > cap) throw new SheetError(TOO_BIG);
+    budget.left -= data.length;
+    return new TextDecoder().decode(data);
+  }
   if (e.method !== 8) throw new SheetError("ไฟล์ Excel ใช้การบีบอัดที่ไม่รองรับ");
   const stream = new Blob([data.slice()]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
   const reader = stream.getReader();
@@ -108,9 +124,10 @@ async function readZipText(buf: Uint8Array, e: ZipEntry): Promise<string> {
     const { done, value } = await reader.read();
     if (done) break;
     total += value.length;
-    if (total > MAX_ENTRY_BYTES) {
+    if (total > cap) {
+      // the size in the zip header can lie (zip bomb): stop inflating as soon as the real size passes the cap
       await reader.cancel();
-      throw new SheetError("ไฟล์ Excel ใหญ่เกินกว่าจะอ่านได้");
+      throw new SheetError(TOO_BIG);
     }
     parts.push(value);
   }
@@ -120,6 +137,7 @@ async function readZipText(buf: Uint8Array, e: ZipEntry): Promise<string> {
     all.set(part, o);
     o += part.length;
   }
+  budget.left -= total;
   return new TextDecoder().decode(all);
 }
 
@@ -136,6 +154,15 @@ const textOf = (frag: string) =>
     Array.from(frag.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>|<t(?:\s[^>]*)?\/>/g), (m) => m[1] ?? "").join(""),
   );
 
+// one match at a time (a lazy matchAll): a limit that throws stops it without building the full list of matches
+function forEachMatch(text: string, re: RegExp, fn: (m: RegExpExecArray) => void): void {
+  re.lastIndex = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m[0] === "") re.lastIndex++;
+    fn(m);
+  }
+}
+
 function colIndex(ref: string): number {
   let n = 0;
   for (const ch of ref.replace(/\d+$/, "")) n = n * 26 + (ch.charCodeAt(0) - 64);
@@ -145,9 +172,10 @@ function colIndex(ref: string): number {
 export async function readXlsx(input: ArrayBuffer | Uint8Array): Promise<Sheet[]> {
   const buf = input instanceof Uint8Array ? input : new Uint8Array(input);
   const zip = readZipDirectory(buf);
+  const budget = { left: MAX_TOTAL_BYTES };
   const get = async (name: string) => {
     const e = zip.get(name);
-    return e ? readZipText(buf, e) : null;
+    return e ? readZipText(buf, e, budget) : null;
   };
   const workbook = await get("xl/workbook.xml");
   if (!workbook) throw new SheetError("ไม่ใช่ไฟล์ Excel (.xlsx) — ถ้าเป็นไฟล์ .xls รุ่นเก่า ให้บันทึกเป็น .xlsx หรือ CSV ก่อน");
@@ -163,25 +191,36 @@ export async function readXlsx(input: ArrayBuffer | Uint8Array): Promise<Sheet[]
   }
   const shared: string[] = [];
   const sst = await get("xl/sharedStrings.xml");
-  if (sst) for (const m of Array.from(sst.matchAll(/<si>([\s\S]*?)<\/si>/g))) shared.push(textOf(m[1]));
+  if (sst)
+    forEachMatch(sst, /<si>([\s\S]*?)<\/si>/g, (m) => {
+      if (shared.length >= MAX_SHARED_STRINGS) throw new SheetError(TOO_BIG);
+      shared.push(textOf(m[1]).slice(0, MAX_CELL_CHARS + 1));
+    });
 
   const sheets: Sheet[] = [];
-  for (const m of Array.from(workbook.matchAll(/<sheet\b[^>]*>/g))) {
+  const sheetTags = Array.from(workbook.matchAll(/<sheet\b[^>]*>/g));
+  for (const m of sheetTags.slice(0, MAX_SHEETS)) {
     const name = unescapeXml(attr(m[0], "name") ?? `Sheet${sheets.length + 1}`);
     const rid = attr(m[0], "r:id");
     const path = (rid && target.get(rid)) || `xl/worksheets/sheet${sheets.length + 1}.xml`;
     const xml = await get(path);
     if (!xml) continue;
     const rows: string[][] = [];
-    for (const r of Array.from(xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g))) {
-      const rowNo = Number(attr(r[1] ? ` ${r[1]}` : "", "r")) || rows.length + 1;
-      if (rowNo > MAX_ROWS) throw new SheetError(`ชีต "${name}" มีมากกว่า ${MAX_ROWS} แถว`);
+    const notes: string[] = [];
+    let wideCells = 0;
+    let lastRow = 0;
+    forEachMatch(xml, /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g, (r) => {
+      const rowNo = Number(attr(r[1] ? ` ${r[1]}` : "", "r")) || lastRow + 1;
+      lastRow = rowNo;
       const cells: string[] = [];
-      for (const c of Array.from((r[2] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g))) {
+      forEachMatch(r[2] ?? "", /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, (c) => {
         const tag = ` ${c[1]}`;
         const ref = attr(tag, "r");
         const idx = ref ? colIndex(ref) : cells.length;
-        if (idx >= MAX_COLS) continue;
+        if (idx >= MAX_COLS) {
+          if (/<v>|<is>/.test(c[2] ?? "")) wideCells++;
+          return;
+        }
         const type = attr(tag, "t");
         const body = c[2] ?? "";
         const v = body.match(/<v>([\s\S]*?)<\/v>/)?.[1];
@@ -189,17 +228,40 @@ export async function readXlsx(input: ArrayBuffer | Uint8Array): Promise<Sheet[]
         if (type === "s") value = v !== undefined ? shared[Number(v)] ?? "" : "";
         else if (type === "inlineStr") value = textOf(body.match(/<is>([\s\S]*?)<\/is>/)?.[1] ?? "");
         else if (type === "b") value = v === "1" ? "TRUE" : v === "0" ? "FALSE" : "";
-        else value = v !== undefined ? unescapeXml(v) : "";
+        else if (type === "str" || type === "e") value = v !== undefined ? unescapeXml(v) : "";
+        else value = v !== undefined ? excelNumberText(unescapeXml(v)) : ""; // number (no type or t="n")
         while (cells.length < idx) cells.push("");
         cells[idx] = value;
-      }
+      });
+      if (!cells.some((c) => c.trim() !== "")) return; // empty or formatting-only row: nothing to keep
+      // only rows that hold data count: a formatted empty row far down (r="1048576") must not fail the file
+      if (rowNo > MAX_ROWS) throw new SheetError(`ชีต "${name}" มีข้อมูลเกิน ${MAX_ROWS} แถว — แยกไฟล์หรือลบแถวที่ไม่ใช้ก่อนนำเข้า`);
       while (rows.length < rowNo - 1) rows.push([]);
       rows[rowNo - 1] = cells;
-    }
-    sheets.push({ name, rows: trimRows(rows) });
+    });
+    if (wideCells) notes.push(`มีข้อมูลเกินคอลัมน์ ${MAX_COLS} (${wideCells} ช่อง) — ไม่ได้อ่านส่วนนั้น`);
+    sheets.push({ name, rows: limitCells(trimRows(rows), notes), notes });
   }
   if (!sheets.length) throw new SheetError("ไม่พบชีตในไฟล์ Excel");
+  if (sheetTags.length > MAX_SHEETS) sheets[0].notes.push(`ไฟล์มี ${sheetTags.length} ชีต — อ่านเฉพาะ ${MAX_SHEETS} ชีตแรก`);
   return sheets;
+}
+
+// cut very long cells and columns past MAX_COLS (CSV), and say so
+function limitCells(rows: string[][], notes: string[]): string[][] {
+  let longCells = 0;
+  let wide = 0;
+  const out = rows.map((r) => {
+    if (r.length > MAX_COLS && r.slice(MAX_COLS).some((c) => c !== "")) wide++;
+    return r.slice(0, MAX_COLS).map((c) => {
+      if (c.length <= MAX_CELL_CHARS) return c;
+      longCells++;
+      return c.slice(0, MAX_CELL_CHARS);
+    });
+  });
+  if (wide) notes.push(`${wide} แถวมีข้อมูลเกินคอลัมน์ ${MAX_COLS} — ไม่ได้อ่านส่วนนั้น`);
+  if (longCells) notes.push(`${longCells} ช่องมีข้อความยาวเกิน ${MAX_CELL_CHARS} ตัวอักษร — ตัดส่วนเกินออก`);
+  return out;
 }
 
 // drop trailing empty rows, trim cell whitespace
@@ -210,6 +272,9 @@ function trimRows(rows: string[][]): string[][] {
 }
 
 export async function readSpreadsheet(kind: "xlsx" | "csv", data: ArrayBuffer): Promise<Sheet[]> {
-  if (kind === "csv") return [{ name: "CSV", rows: parseCsv(decodeText(new Uint8Array(data))) }];
+  if (kind === "csv") {
+    const notes: string[] = [];
+    return [{ name: "CSV", rows: parseCsv(decodeText(new Uint8Array(data)), notes), notes }];
+  }
   return readXlsx(data);
 }

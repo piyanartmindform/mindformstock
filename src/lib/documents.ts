@@ -19,6 +19,8 @@ const RULES: Record<string, FileRule> = {
   png: { mime: "image/png", kind: "image", ext: "png" },
 };
 export const ACCEPT_ATTR = ".pdf,.xlsx,.csv,.json,.jpg,.jpeg,.png";
+// stored extension for each accepted mime type (the bucket path is <project>/<sha256>.<ext>)
+export const EXT_FOR_MIME: Record<string, string> = Object.fromEntries(Object.values(RULES).map((r) => [r.mime, r.ext]));
 export const ACCEPT_LABEL = "PDF, Excel (XLSX), CSV, JSON, JPG, PNG · ไม่เกิน 20 MB";
 
 export const DOC_KIND_LABEL: Record<DocKind, string> = {

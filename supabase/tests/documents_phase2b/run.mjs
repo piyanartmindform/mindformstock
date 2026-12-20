@@ -77,9 +77,10 @@ const ITEMS = [
 ];
 const HEADER = { doc_no: "QT-IMP-01", vat_mode: "exclusive", vat_rate: "7", discount_amount: "0" };
 const SOURCE = { sheet: "Sheet1", header_row: 1, mapping: { description: "B", quantity: "C", unit_price: "D" } };
-const importDoc = (db, doc, base, series, header, items, warnings = []) =>
-  q(db, "select import_quotation_from_document($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7::jsonb) r",
-    [doc, base, series, JSON.stringify(header), JSON.stringify(items), JSON.stringify(SOURCE), JSON.stringify(warnings)]).then((r) => r[0].r);
+const importDoc = (db, doc, base, series, header, items, warnings = [], totals = null, requestId = null) =>
+  q(db, "select import_quotation_from_document($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb, $7::jsonb, $8::jsonb, $9::uuid) r",
+    [doc, base, series, JSON.stringify(header), JSON.stringify(items), JSON.stringify(SOURCE), JSON.stringify(warnings),
+     totals === null ? null : JSON.stringify(totals), requestId]).then((r) => r[0].r);
 
 // ---------------------------------------------------------------------------
 const db = await fresh();
@@ -213,6 +214,45 @@ record("IM14 refused imports left nothing behind (no set, revision or extraction
 await q(db, "select archive_project_document($1, 'ทดสอบ')", [docCsv]);
 await expectError("IM15 importing from an archived document refused", () => importDoc(db, docCsv, null, "จากไฟล์เก็บถาวร", { doc_no: "QT-ARCH" }, ITEMS), /เก็บถาวร/);
 await q(db, "select restore_project_document($1)", [docCsv]);
+
+// --- totals printed in the source document vs the database's own totals (PR #7 review) ---
+// ITEMS: 2 x 5,000 + 1,000 = 11,000 before VAT, VAT 7% = 770, total 11,770
+const tOk = await importDoc(db, docCsv, null, "ยอดตรง", { ...HEADER, doc_no: "QT-TOT-1" }, ITEMS, [],
+  { subtotal: "11000.00", vat: "770.00", total: "11770.00" });
+const [xOk] = await q(db, "select warnings, result from document_extractions_mf where id = $1", [tOk.extraction_id]);
+record("TT1 matching totals: no warning, comparison stored (document / system / difference)",
+  tOk.totals_mismatch === false && xOk.warnings.length === 0 && xOk.result.totals_check.mismatch === false &&
+  num(xOk.result.totals_check.compared.total.document) === 11770 && num(xOk.result.totals_check.compared.total.difference) === 0,
+  JSON.stringify(xOk.result.totals_check));
+const tBad = await importDoc(db, docCsv, null, "ยอดไม่ตรง", { ...HEADER, doc_no: "QT-TOT-2" }, ITEMS, ["แถว 9: ผู้ใช้เลือกไม่นำเข้า"],
+  { subtotal: "11000.00", vat: "700.00", total: "11700.00" });
+const [xBad] = await q(db, "select warnings, result from document_extractions_mf where id = $1", [tBad.extraction_id]);
+const [evBad] = await q(db, "select detail from quotation_events_mf where quotation_id = $1 and action = 'imported'", [tBad.quotation_id]);
+record("TT2 different VAT and total: still a draft, two warnings first (with both amounts), user warning kept",
+  tBad.totals_mismatch === true && xBad.warnings.length === 3 &&
+  xBad.warnings[0] === "VAT ในเอกสารต้นฉบับ 700.00 ไม่ตรงกับที่ระบบคำนวณ 770.00 (ต่าง 70.00)" &&
+  /^ยอดสุทธิ ในเอกสารต้นฉบับ 11,700\.00 ไม่ตรงกับที่ระบบคำนวณ 11,770\.00/.test(xBad.warnings[1]) && xBad.warnings[2] === "แถว 9: ผู้ใช้เลือกไม่นำเข้า",
+  JSON.stringify(xBad.warnings));
+record("TT3 the mismatch is in the quotation history (for review later)", evBad.detail.totals_mismatch === true && evBad.detail.warnings === 3);
+const tNone = await importDoc(db, docCsv, null, "ไม่มียอด", { ...HEADER, doc_no: "QT-TOT-3" }, ITEMS);
+const [xNone] = await q(db, "select result from document_extractions_mf where id = $1", [tNone.extraction_id]);
+record("TT4 no document totals: nothing compared, no mismatch", tNone.totals_mismatch === false && JSON.stringify(xNone.result.totals_check.compared) === "{}");
+c0 = await countAll();
+await expectError("TT5 document totals that are not 2-dp numbers refused", () =>
+  importDoc(db, docCsv, null, "ยอดผิด", { ...HEADER, doc_no: "QT-TOT-4" }, ITEMS, [], { total: "12,50" }), /ยอดจากเอกสารต้นฉบับ/);
+await expectError("TT6 unknown total keys refused", () =>
+  importDoc(db, docCsv, null, "ยอดผิด", { ...HEADER, doc_no: "QT-TOT-5" }, ITEMS, [], { grand: "1.00" }), /ยอดจากเอกสารต้นฉบับ/);
+record("TT7 refused imports left nothing behind", JSON.stringify(c0) === JSON.stringify(await countAll()));
+
+// --- retry after a dropped connection: the same request id never makes a second draft ---
+const RID = "77777777-0000-4000-8000-000000000001";
+const r1 = await importDoc(db, docCsv, null, "ลองซ้ำ", { ...HEADER, doc_no: "QT-RID-1" }, ITEMS, [], null, RID);
+c0 = await countAll();
+const r2 = await importDoc(db, docCsv, null, "ลองซ้ำ", { ...HEADER, doc_no: "QT-RID-1" }, ITEMS, [], null, RID);
+record("RQ1 same request id again returns the same draft, creates nothing",
+  r2.repeated === true && r2.quotation_id === r1.quotation_id && r2.extraction_id === r1.extraction_id && JSON.stringify(c0) === JSON.stringify(await countAll()));
+await expectError("RQ2 a request id used for another document refused", () =>
+  importDoc(db, docXlsx, null, "เอกสารอื่น", { ...HEADER, doc_no: "QT-RID-2" }, ITEMS, [], null, RID), /เอกสารอื่น/);
 
 // --- constraints for 2C ---
 await as(db, "postgres");

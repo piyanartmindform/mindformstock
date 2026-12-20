@@ -10,7 +10,20 @@ import { createClient } from "@/lib/supabase/client";
 import { friendlyDbError } from "@/lib/projects";
 import { DOCS_BUCKET } from "@/lib/documents";
 import { readSpreadsheet, SheetError, type Sheet } from "@/lib/sheet";
-import { FIELDS, buildRows, colName, suggestHeaderRow, suggestMapping, type FieldKey, type Mapping } from "@/lib/importMapping";
+import {
+  FIELDS,
+  TOTAL_LABEL,
+  buildRows,
+  colName,
+  findDocumentTotals,
+  numberHint,
+  parseNumber,
+  suggestHeaderRow,
+  suggestMapping,
+  type FieldKey,
+  type Mapping,
+  type TotalKey,
+} from "@/lib/importMapping";
 import { VAT_MODE_LABEL, formatBaht, formatQty, lineTotal, previewTotals, scaledToString, toScaled, vatRateScaled, type VatMode } from "@/lib/quotations";
 import { btnPrimary, btnSecondary } from "../../../../ui";
 
@@ -48,6 +61,10 @@ export function ImportWizard({
   const [docDiscount, setDocDiscount] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  // one id per visit: sending again after a dropped connection returns the draft already made, never a second one
+  const [requestId] = useState(() => crypto.randomUUID());
+  const [srcTotals, setSrcTotals] = useState<Record<TotalKey, string>>({ subtotal: "", vat: "", total: "" });
+  const [ackMismatch, setAckMismatch] = useState(false);
 
   // 1) read the stored file
   useEffect(() => {
@@ -97,6 +114,25 @@ export function ImportWizard({
   const totals = previewTotals({ vat_mode: vatMode, vat_rate: vatRate, discount_amount: docDiscount }, items);
   const chosen = targets.find((t) => t.baseId === target);
 
+  // totals printed in the file (prefilled from its summary rows, editable) vs the totals computed here
+  const detected = useMemo(() => findDocumentTotals(rows, headerRow, mapping, parsed), [rows, headerRow, mapping, parsed]);
+  const detectedKey = JSON.stringify(detected);
+  useEffect(() => {
+    const d = JSON.parse(detectedKey) as ReturnType<typeof findDocumentTotals>;
+    setSrcTotals({ subtotal: d.subtotal?.value ?? "", vat: d.vat?.value ?? "", total: d.total?.value ?? "" });
+  }, [detectedKey]);
+  const computed: Record<TotalKey, number> = { subtotal: totals.subtotal, vat: totals.vat, total: totals.total };
+  const checks = (Object.keys(TOTAL_LABEL) as TotalKey[]).map((key) => {
+    const raw = srcTotals[key].trim();
+    const value = raw === "" ? "" : parseNumber(raw);
+    const doc = value ? toScaled(value, 2) : null;
+    const ours = toScaled(computed[key].toFixed(2), 2) as bigint;
+    return { key, raw, invalid: value === null, doc, ours, diff: doc === null ? null : ours - doc };
+  });
+  const mismatches = checks.filter((c) => c.diff !== null && c.diff !== BigInt(0));
+  const mismatchKey = mismatches.map((c) => `${c.key}:${c.diff}`).join(",");
+  useEffect(() => setAckMismatch(false), [mismatchKey]);
+
   function setField(key: FieldKey, value: string) {
     setMapping((m) => {
       const next = { ...m };
@@ -123,6 +159,9 @@ export function ImportWizard({
     const disc = toScaled(docDiscount, 2);
     if (disc === null || disc < BigInt(0)) return "ส่วนลดท้ายเอกสารต้องเป็นตัวเลขไม่ติดลบ";
     if (Number(disc) / 100 > totals.gross) return "ส่วนลดท้ายเอกสารมากกว่ายอดรวมรายการ";
+    const bad = checks.find((c) => c.invalid);
+    if (bad) return `${TOTAL_LABEL[bad.key]}ในเอกสารต้นฉบับ "${bad.raw}" ไม่ใช่ตัวเลข${numberHint(bad.raw)}`;
+    if (mismatches.length && !ackMismatch) return "ยอดไม่ตรงกับเอกสารต้นฉบับ — ตรวจรายการ แล้วติ๊กยืนยันก่อนนำเข้า";
     return "";
   }
 
@@ -169,6 +208,9 @@ export function ImportWizard({
         rows_imported: items.length,
       },
       p_warnings: warnings,
+      // the database recomputes the totals itself, compares them with these and keeps the result for later review
+      p_document_totals: Object.fromEntries(checks.filter((c) => c.doc !== null).map((c) => [c.key, scaledToString(c.doc!, 2)])),
+      p_request_id: requestId,
     });
     const qid = (data as { quotation_id?: string } | null)?.quotation_id;
     if (rpcError || !qid) {
@@ -219,6 +261,13 @@ export function ImportWizard({
           </div>
         </div>
         {rows.length === 0 && <p className="mt-3 text-sm text-[#b2433d]">ชีตนี้ไม่มีข้อมูล</p>}
+        {(sheets[sheetIdx]?.notes.length ?? 0) > 0 && (
+          <ul className="mt-3 list-disc space-y-0.5 rounded-[9px] bg-[#fff8e8] py-2 pl-7 pr-3 text-xs text-[#6b4a07]">
+            {sheets[sheetIdx].notes.map((n, i) => (
+              <li key={i}>{n}</li>
+            ))}
+          </ul>
+        )}
       </section>
 
       {/* 2. mapping */}
@@ -392,7 +441,64 @@ export function ImportWizard({
             <dd className="tabular-nums text-ink">{formatBaht(totals.total)}</dd>
           </div>
         </dl>
+
+        <div className="mt-5 border-t border-line pt-4" data-testid="totals-check">
+          <h3 className="text-sm font-bold text-ink">เทียบยอดกับเอกสารต้นฉบับ</h3>
+          <p className="mb-3 mt-0.5 text-xs text-muted">ระบบอ่านจากแถวสรุปท้ายตารางในไฟล์ แก้ได้ถ้าอ่านผิด · เว้นว่าง = ไม่เทียบ</p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {checks.map((c) => (
+              <div key={c.key} className="flex min-w-0 flex-col gap-1">
+                <label htmlFor={`src-${c.key}`} className={label}>
+                  {TOTAL_LABEL[c.key]}ในเอกสาร
+                  {detected[c.key] && <span className="font-normal text-muted"> (แถว {detected[c.key]!.rowNo})</span>}
+                </label>
+                <input
+                  id={`src-${c.key}`}
+                  inputMode="decimal"
+                  value={srcTotals[c.key]}
+                  onChange={(e) => setSrcTotals((t) => ({ ...t, [c.key]: e.target.value }))}
+                  placeholder="ไม่ระบุ"
+                  aria-invalid={c.invalid || (c.diff !== null && c.diff !== BigInt(0))}
+                  className={control}
+                />
+                <p className="text-xs tabular-nums" data-check={c.key}>
+                  <span className="text-muted">ระบบคำนวณ {formatBaht(computed[c.key])} · </span>
+                  {c.invalid ? (
+                    <span className="font-semibold text-[#b2433d]">✕ ไม่ใช่ตัวเลข</span>
+                  ) : c.diff === null ? (
+                    <span className="text-muted">ไม่ได้เทียบ</span>
+                  ) : c.diff === BigInt(0) ? (
+                    <span className="font-semibold text-[#137a52]">✓ ตรงกัน</span>
+                  ) : (
+                    <span className="font-semibold text-[#b2433d]">
+                      ✕ ไม่ตรง (ต่าง {c.diff > BigInt(0) ? "+" : "−"}
+                      {formatBaht(Math.abs(Number(c.diff)) / 100)})
+                    </span>
+                  )}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
       </section>
+
+      {mismatches.length > 0 && (
+        <div role="alert" className="rounded-[12px] border border-[#e8a9a3] bg-[#fdebe9] p-4 text-sm text-[#8e2f2a]" data-testid="totals-mismatch">
+          <p className="font-bold">ยอดไม่ตรงกับเอกสารต้นฉบับ</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+            {mismatches.map((c) => (
+              <li key={c.key}>
+                {TOTAL_LABEL[c.key]}: เอกสาร {formatBaht(Number(c.doc) / 100)} · ระบบคำนวณ {formatBaht(Number(c.ours) / 100)}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs">ตรวจว่าเลือกแถว จับคู่คอลัมน์ อัตรา VAT และส่วนลดถูกต้อง ถ้ายังต้องการนำเข้า คำเตือนนี้จะถูกบันทึกไว้กับฉบับร่าง</p>
+          <label className="mt-3 flex min-h-[44px] cursor-pointer items-center gap-2 font-semibold md:min-h-9">
+            <input type="checkbox" checked={ackMismatch} onChange={(e) => setAckMismatch(e.target.checked)} className="h-5 w-5 accent-[#b2433d]" />
+            ตรวจแล้ว ยืนยันนำเข้าแม้ยอดไม่ตรง
+          </label>
+        </div>
+      )}
 
       {error && (
         <p role="alert" className="rounded-[10px] border border-[#f3c9c5] bg-[#fdebe9] px-4 py-3 text-sm text-[#8e2f2a]">

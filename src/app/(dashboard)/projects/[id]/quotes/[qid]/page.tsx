@@ -65,7 +65,7 @@ export default async function QuotationPage({
       .order("created_at", { ascending: false }),
     supabase
       .from("document_extractions_mf")
-      .select("id, method, warnings, created_at, document:project_documents_mf(id, file_name, file_kind, storage_path, archived_at)")
+      .select("id, method, warnings, result, created_at, document:project_documents_mf(id, file_name, file_kind, storage_path, archived_at)")
       .eq("quotation_id", q.id)
       .order("created_at", { ascending: false }),
   ]);
@@ -75,6 +75,12 @@ export default async function QuotationPage({
   for (const d of (linkedDocs ?? []) as any[]) sourceDocs.set(d.id, { ...d, imported: false });
   for (const x of imports) if (x.document) sourceDocs.set(x.document.id, { ...x.document, imported: true });
   const importWarnings: string[] = imports[0]?.warnings ?? [];
+  // totals printed in the source file vs the totals the database computed, as stored at import time
+  const totalsCheck = imports[0]?.result?.totals_check as
+    | { mismatch: boolean; compared: Record<string, { document: number; system: number; difference: number }> }
+    | undefined;
+  const comparedTotals = (["subtotal", "vat", "total"] as const).filter((k) => totalsCheck?.compared?.[k]);
+  const TOTAL_NAME = { subtotal: "ยอดก่อน VAT", vat: "VAT", total: "ยอดสุทธิ" } as const;
   const names = new Map(((directory ?? []) as { id: string; full_name: string | null }[]).map((u) => [u.id, u.full_name ?? "-"]));
   const status = q.status as QuotationStatus;
   const items = ((q.quotation_items_mf ?? []) as any[]).sort((a, b) => a.line_no - b.line_no);
@@ -112,6 +118,11 @@ export default async function QuotationPage({
             </ul>
           )}
         </div>
+      )}
+      {totalsCheck?.mismatch && status === "draft" && searchParams.imported !== "1" && (
+        <p role="alert" className="rounded-[10px] border border-[#e8a9a3] bg-[#fdebe9] px-4 py-3 text-sm text-[#8e2f2a]">
+          <span className="font-semibold">ยอดตอนนำเข้าไม่ตรงกับเอกสารต้นฉบับ</span> — ตรวจรายการกับไฟล์ก่อนกดยืนยัน (ดูรายละเอียดที่ &ldquo;เอกสารต้นฉบับ&rdquo;)
+        </p>
       )}
       {searchParams.saved === "1" && <Notice>✓ บันทึกฉบับร่างแล้ว — เมื่อลูกค้าตกลง กด &ldquo;ลูกค้ายืนยันฉบับนี้&rdquo;</Notice>}
       {searchParams.confirmed === "1" && status === "confirmed" && <Notice>✓ บันทึกว่าลูกค้ายืนยันฉบับนี้แล้ว มูลค่างานของโปรเจกต์อัปเดตแล้ว</Notice>}
@@ -233,6 +244,51 @@ export default async function QuotationPage({
                 </li>
               ))}
             </ul>
+          )}
+          {imports[0] && (comparedTotals.length > 0 || importWarnings.length > 0) && (
+            <div className="mt-3 border-t border-line pt-3" data-testid="import-review">
+              <p className="text-xs font-semibold text-muted">
+                ผลตรวจตอนนำเข้าจาก &ldquo;{imports[0].document?.file_name}&rdquo; · {formatDate(imports[0].created_at)}
+              </p>
+              {comparedTotals.length > 0 && (
+                <table className="mt-2 w-full text-sm tabular-nums">
+                  <thead>
+                    <tr className="text-left text-xs text-muted">
+                      <th className="py-1 font-semibold">ยอด</th>
+                      <th className="py-1 text-right font-semibold">ในเอกสาร</th>
+                      <th className="py-1 text-right font-semibold">ระบบคำนวณ</th>
+                      <th className="py-1 text-right font-semibold">ผล</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {comparedTotals.map((k) => {
+                      const c = totalsCheck!.compared[k];
+                      const same = Number(c.difference) === 0;
+                      return (
+                        <tr key={k} className="border-t border-line">
+                          <td className="py-1.5">{TOTAL_NAME[k]}</td>
+                          <td className="py-1.5 text-right">{formatBaht(c.document)}</td>
+                          <td className="py-1.5 text-right">{formatBaht(c.system)}</td>
+                          <td className={`py-1.5 text-right font-semibold ${same ? "text-[#137a52]" : "text-[#b2433d]"}`}>
+                            {same ? "✓ ตรง" : `✕ ต่าง ${formatBaht(Number(c.difference))}`}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+              {importWarnings.length > 0 && (
+                <details className="mt-2 text-sm" open={!!totalsCheck?.mismatch}>
+                  <summary className="cursor-pointer font-semibold text-[#8f5c05]">ข้อสังเกตจากการนำเข้า ({importWarnings.length})</summary>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[#6b4a07]">
+                    {importWarnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
           )}
         </Panel>
 

@@ -15,7 +15,8 @@ begin
   end if;
 end $$;
 
-drop function if exists import_quotation_from_document(uuid, uuid, text, jsonb, jsonb, jsonb, jsonb);
+drop function if exists import_quotation_from_document(uuid, uuid, text, jsonb, jsonb, jsonb, jsonb, jsonb, uuid);
+drop function if exists mf_baht_text(numeric);
 drop function if exists link_project_document(uuid, uuid);
 drop function if exists restore_project_document(uuid);
 drop function if exists archive_project_document(uuid, text);
