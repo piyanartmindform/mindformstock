@@ -128,7 +128,7 @@ function RoundChips({ item, planned }: { item: any; planned: Planned }) {
   const rounds = planned.get(item.id)?.rounds ?? [];
   if (rounds.length === 0) return null;
   return (
-    <div className="flex flex-wrap items-center gap-2 mt-3">
+    <div className="flex flex-wrap items-center gap-2 mt-3 md:mt-2">
       {rounds.map((r) => (
         <Link key={r.id} href={`/deliveries/${r.id}`} className={chip}>
           🚚 {r.docNo} · {r.qty} {item.products_mf?.unit ?? "ชิ้น"}
@@ -189,7 +189,7 @@ export default async function ExpectedStockOutPage() {
           <p className="text-gray-500">ยังไม่มีรายการแจ้งล่วงหน้า</p>
         </div>
       ) : (
-        <div className="space-y-6">
+        <div className="space-y-6 md:space-y-4">
           {openGroups.map((group) => (
             <div key={`open-${group.key}`}>
               <div className="flex items-center justify-between gap-2 mb-2">
@@ -218,13 +218,13 @@ export default async function ExpectedStockOutPage() {
                   const pct = Math.min(100, Math.round((item.sold_quantity / item.expected_quantity) * 100));
                   const remaining = item.expected_quantity - item.sold_quantity;
                   return (
-                    <Card key={item.id} className="py-3">
+                    <Card key={item.id} className="py-3 md:py-2.5">
                         <Link href={`/stock-out/new?expected=${item.id}`} className="block active:opacity-70">
                           <div className="flex items-center gap-3">
                             {item.products_mf?.image_urls?.[0] ? (
-                              <Image src={item.products_mf.image_urls[0]} alt={item.products_mf.name} width={80} height={56} className="h-14 w-auto max-w-20 rounded-lg object-contain shrink-0 bg-gray-50" />
+                              <Image src={item.products_mf.image_urls[0]} alt={item.products_mf.name} width={80} height={56} className="h-14 w-auto max-w-20 rounded-lg object-contain shrink-0 bg-gray-50 md:h-11" />
                             ) : (
-                              <div className="w-14 h-14 rounded-lg bg-gray-100 flex items-center justify-center shrink-0 text-xl">📦</div>
+                              <div className="w-14 h-14 rounded-lg bg-gray-100 flex items-center justify-center shrink-0 text-xl md:w-11 md:h-11 md:text-lg">📦</div>
                             )}
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center justify-between gap-2">
@@ -245,7 +245,7 @@ export default async function ExpectedStockOutPage() {
                           </div>
                         </Link>
                         <RoundChips item={item} planned={planned} />
-                        <div className="flex flex-wrap items-center justify-end gap-2 mt-3 pt-3 border-t border-gray-200">
+                        <div className="flex flex-wrap items-center justify-end gap-2 mt-3 pt-3 md:mt-2 md:pt-2 border-t border-gray-200">
                           <Link
                             href={`/stock-out/expected/print?${groupParams(group)}`}
                             className="inline-flex items-center justify-center h-8 px-2.5 rounded-lg border text-xs font-medium border-gray-300 bg-white text-gray-700 active:bg-gray-100"
@@ -285,7 +285,7 @@ export default async function ExpectedStockOutPage() {
                     </div>
                     <div className="space-y-2">
                       {group.items.map((item: any) => (
-                        <Card key={item.id} className="py-3">
+                        <Card key={item.id} className="py-3 md:py-2.5">
                             <div className="flex items-center justify-between gap-3">
                               <div className="min-w-0">
                                 <p className="font-medium text-gray-900 text-sm truncate">
@@ -303,7 +303,7 @@ export default async function ExpectedStockOutPage() {
                             </div>
                             <RoundChips item={item} planned={planned} />
                             {item.sold_quantity > 0 && (
-                            <div className="mt-3 pt-3 border-t border-gray-200">
+                            <div className="mt-3 pt-3 md:mt-2 md:pt-2 border-t border-gray-200">
                               <RegisterStatus item={item} registeredCounts={registeredCounts} />
                             </div>
                           )}
