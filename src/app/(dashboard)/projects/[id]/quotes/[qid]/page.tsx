@@ -301,25 +301,35 @@ export default async function QuotationPage({
           )}
         </Panel>
 
-        <Panel>
+        <Panel className="lg:col-span-2">
           <PanelHead title="ประวัติ" sub="บันทึกอัตโนมัติทุกครั้งที่สร้าง แก้ไข ยืนยัน หรือยกเลิก" />
-          <ol className="space-y-3">
-            {((events ?? []) as any[]).map((e) => (
-              <li key={e.id} className="text-sm">
-                <p className="font-semibold text-ink">{QUOTATION_EVENT_LABEL[e.action] ?? e.action}</p>
-                <p className="text-xs text-muted">
-                  {new Date(e.at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" })} · {names.get(e.actor) ?? "-"}
+          {(events ?? []).length === 0 ? (
+            <p className="text-sm text-muted">ยังไม่มีประวัติ</p>
+          ) : (
+            <ol className="relative ml-1 border-l border-line">
+              {((events ?? []) as any[]).map((e) => (
+                <li key={e.id} className="relative pb-5 pl-6 text-sm last:pb-0">
+                  <span aria-hidden="true" className="absolute -left-[5px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-brand" />
+                  <p className="font-semibold text-ink">{QUOTATION_EVENT_LABEL[e.action] ?? e.action}</p>
                   {e.action === "edited" && e.detail?.before && e.detail?.after && Number(e.detail.before.subtotal) !== Number(e.detail.after.subtotal) && (
-                    <> · มูลค่า {formatBaht(e.detail.before.subtotal)} → {formatBaht(e.detail.after.subtotal)}</>
+                    <p className="mt-1 text-sm text-ink">มูลค่า {formatBaht(e.detail.before.subtotal)} → {formatBaht(e.detail.after.subtotal)}</p>
                   )}
-                  {e.action === "voided" && e.detail?.reason && <> · เหตุผล: {e.detail.reason}</>}
+                  {e.action === "voided" && e.detail?.reason && (
+                    <p className="mt-1 text-sm text-ink">เหตุผล: {e.detail.reason}</p>
+                  )}
                   {e.action === "imported" && e.detail?.file_name && (
-                    <> · จาก {e.detail.file_name}{Number(e.detail.warnings) > 0 && <> ({e.detail.warnings} ข้อสังเกต)</>}</>
+                    <p className="mt-1 text-sm text-ink">
+                      จาก {e.detail.file_name}
+                      {Number(e.detail.warnings) > 0 && <> · พบข้อสังเกต {e.detail.warnings} ข้อ</>}
+                    </p>
                   )}
-                </p>
-              </li>
-            ))}
-          </ol>
+                  <p className="mt-1 text-xs text-muted">
+                    {new Date(e.at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" })} · {names.get(e.actor) ?? "-"}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          )}
         </Panel>
       </div>
     </div>
