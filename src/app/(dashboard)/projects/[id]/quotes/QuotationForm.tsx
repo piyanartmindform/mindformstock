@@ -12,6 +12,7 @@ import {
   previewTotals,
   scaledToString,
   toScaled,
+  vatRateScaled,
   type QuotationHeaderInput,
   type QuotationItemInput,
   type VatMode,
@@ -30,6 +31,8 @@ const EMPTY_ITEM: QuotationItemInput = {
 // lg and up: one table row per item; below: one card per item (labels visible)
 const ITEM_COLS =
   "lg:grid-cols-[80px_minmax(0,1.6fr)_minmax(0,1fr)_76px_64px_104px_88px_108px_40px]";
+
+const VAT_RATE_ERROR = "อัตรา VAT ต้องเป็นตัวเลข 0–100 (ทศนิยมไม่เกิน 2 ตำแหน่ง)";
 
 export function QuotationForm({
   projectId,
@@ -91,10 +94,7 @@ export function QuotationForm({
     }
     const docDisc = toScaled(header.discount_amount, 2);
     if (docDisc === null || docDisc < zero) return "ส่วนลดท้ายเอกสารต้องเป็นตัวเลขไม่ติดลบ";
-    if (header.vat_mode !== "none") {
-      const rate = toScaled(header.vat_rate, 2);
-      if (rate === null || rate < zero || rate > BigInt(10000)) return "อัตรา VAT ต้องอยู่ระหว่าง 0–100";
-    }
+    if (vatRateScaled(header) === null) return VAT_RATE_ERROR;
     if (totals.gross < Number(docDisc) / 100) return "ส่วนลดท้ายเอกสารมากกว่ายอดรวมรายการ";
     return "";
   }
@@ -220,8 +220,13 @@ export function QuotationForm({
               value={header.vat_mode === "none" ? "0" : header.vat_rate}
               disabled={header.vat_mode === "none"}
               onChange={(e) => setH("vat_rate", e.target.value)}
+              aria-invalid={!totals.vatValid}
+              aria-describedby={totals.vatValid ? undefined : "vat-rate-error"}
               className={control}
             />
+            {!totals.vatValid && (
+              <p id="vat-rate-error" className="mt-1 text-sm text-[#b2433d]">{VAT_RATE_ERROR}</p>
+            )}
           </div>
           <div className={`${field} sm:col-span-2`}>
             <label htmlFor="q-notes" className={label}>หมายเหตุ</label>
@@ -346,8 +351,10 @@ export function QuotationForm({
             <dd className="tabular-nums text-[#137bab]">{formatBaht(totals.subtotal)}</dd>
           </div>
           <div className="flex justify-between gap-4">
-            <dt className="text-muted">VAT {header.vat_mode === "none" ? "" : `${header.vat_rate || 0}%`}</dt>
-            <dd className="tabular-nums text-ink">{header.vat_mode === "none" ? "ไม่มี" : formatBaht(totals.vat)}</dd>
+            <dt className="text-muted">VAT {header.vat_mode === "none" || !totals.vatValid ? "" : `${header.vat_rate}%`}</dt>
+            <dd className="tabular-nums text-ink">
+              {header.vat_mode === "none" ? "ไม่มี" : totals.vatValid ? formatBaht(totals.vat) : "ตรวจอัตรา VAT"}
+            </dd>
           </div>
           <div className="flex justify-between gap-4 border-t border-line pt-2 text-base font-bold">
             <dt className="text-ink">ยอดรวมทั้งสิ้น</dt>

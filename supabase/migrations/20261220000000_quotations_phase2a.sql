@@ -257,15 +257,26 @@ declare
   v_clash record;
   v_doc_no text := btrim(coalesce(p_header->>'doc_no', ''));
   v_vat_mode text := coalesce(nullif(p_header->>'vat_mode', ''), 'exclusive');
-  v_vat_rate numeric := coalesce(nullif(p_header->>'vat_rate', '')::numeric, 7);
+  v_vat_raw text := btrim(coalesce(p_header->>'vat_rate', ''));
+  v_vat_rate numeric;
 begin
   perform mf_require_quotation_admin();
 
   if v_doc_no = '' then
     raise exception 'ต้องระบุเลขที่เอกสาร' using errcode = 'P0001';
   end if;
+  -- checked here so a bad value gets a clear message, not a cast/constraint error
+  if v_vat_mode not in ('exclusive', 'inclusive', 'none') then
+    raise exception 'รูปแบบ VAT ไม่ถูกต้อง' using errcode = 'P0001';
+  end if;
   if v_vat_mode = 'none' then
     v_vat_rate := 0;
+  elsif v_vat_raw = '' then
+    v_vat_rate := 7;
+  elsif v_vat_raw !~ '^[0-9]+(\.[0-9]+)?$' or round(v_vat_raw::numeric, 2) > 100 then
+    raise exception 'อัตรา VAT ต้องเป็นตัวเลข 0–100 (ได้รับ "%")', v_vat_raw using errcode = 'P0001';
+  else
+    v_vat_rate := round(v_vat_raw::numeric, 2);
   end if;
 
   if v_id is null then
@@ -394,6 +405,8 @@ begin
     raise exception 'ไม่พบใบเสนอราคา' using errcode = 'P0001';
   end if;
   perform 1 from quotation_series_mf where id = src.series_id for update;
+  -- read again AFTER the lock: another session may have voided/confirmed it while we waited
+  select * into src from quotations_mf where id = p_id for update;
   if src.status not in ('confirmed', 'superseded') then
     raise exception 'สร้างฉบับแก้ไขได้จากฉบับที่ยืนยันหรือถูกแทนที่เท่านั้น (ฉบับร่างแก้ไขได้โดยตรง)' using errcode = 'P0001';
   end if;

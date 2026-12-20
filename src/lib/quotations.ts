@@ -81,6 +81,16 @@ export function scaledToString(v: bigint, dp: number): string {
   return neg ? `-${out}` : out;
 }
 
+// VAT rate in hundredths of a percent (7 -> 700n), or null when it is not a number from 0 to 100.
+// "none" is always 0. An invalid rate must never reach the arithmetic (inclusive VAT divides by 100 + rate).
+export function vatRateScaled(header: Pick<QuotationHeaderInput, "vat_mode" | "vat_rate">): bigint | null {
+  if (header.vat_mode === "none") return BigInt(0);
+  if (String(header.vat_rate ?? "").trim() === "") return null;
+  const rate = toScaled(header.vat_rate, 2);
+  if (rate === null || rate < BigInt(0) || rate > TEN_THOUSAND) return null;
+  return rate;
+}
+
 function lineSatang(i: Pick<QuotationItemInput, "quantity" | "unit_price" | "discount_amount">): bigint {
   const qty = toScaled(i.quantity, 3) ?? BigInt(0);
   const price = toScaled(i.unit_price, 2) ?? BigInt(0);
@@ -95,7 +105,9 @@ export function lineTotal(i: Pick<QuotationItemInput, "quantity" | "unit_price" 
 export function previewTotals(header: Pick<QuotationHeaderInput, "vat_mode" | "vat_rate" | "discount_amount">, items: QuotationItemInput[]) {
   const gross = items.reduce((s, i) => s + lineSatang(i), BigInt(0));
   const after = gross - (toScaled(header.discount_amount, 2) ?? BigInt(0));
-  const rate = header.vat_mode === "none" ? BigInt(0) : toScaled(header.vat_rate, 2) ?? BigInt(0);
+  const checked = vatRateScaled(header);
+  const rate = checked ?? BigInt(0); // invalid rate: preview without VAT, the form shows the error
+
   let sub: bigint;
   let vat: bigint;
   if (header.vat_mode === "exclusive") {
@@ -109,7 +121,7 @@ export function previewTotals(header: Pick<QuotationHeaderInput, "vat_mode" | "v
     vat = BigInt(0);
   }
   const baht = (v: bigint) => Number(v) / 100;
-  return { gross: baht(gross), subtotal: baht(sub), vat: baht(vat), total: baht(sub + vat) };
+  return { gross: baht(gross), subtotal: baht(sub), vat: baht(vat), total: baht(sub + vat), vatValid: checked !== null };
 }
 
 export function formatBaht(n: number | string | null | undefined): string {

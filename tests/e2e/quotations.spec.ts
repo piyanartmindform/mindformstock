@@ -212,6 +212,34 @@ test("form validation keeps what was typed and saves nothing", async ({ page }) 
   expect((await rest<unknown[]>(`quotation_series_mf?project_id=eq.${pid}&select=id`)).length).toBe(before);
 });
 
+test("invalid VAT rate: page keeps working, clear message, nothing saved", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await login(page, ADMIN);
+  const pid = "e2e40000-0000-4000-8000-000000000002";
+  const before = (await rest<unknown[]>(`quotation_series_mf?project_id=eq.${pid}&select=id`)).length;
+  await page.goto(`/projects/${pid}/quotes/new`);
+  await page.getByLabel("ชื่อชุดใบเสนอราคา *").fill("ชุดทดสอบ VAT");
+  await page.getByLabel("เลขที่เอกสาร *").fill(`QT-VAT-${Date.now()}`);
+  await fillItem(page, 0, { desc: "ของ", qty: "1", price: "100" });
+  await page.getByLabel("ภาษีมูลค่าเพิ่ม").selectOption("inclusive");
+  const rate = page.getByLabel("อัตรา VAT (%)");
+  for (const bad of ["-100", "abc", "150", ""]) {
+    await rate.fill(bad); // -100 used to divide by zero in the preview and crash the page
+    await expect(page.locator("#vat-rate-error")).toBeVisible();
+    await expect(rate).toHaveAttribute("aria-invalid", "true");
+    await expect(page.getByText("ตรวจอัตรา VAT")).toBeVisible();
+  }
+  await page.getByRole("button", { name: "บันทึกฉบับร่าง" }).click();
+  await expect(page.locator("form").getByRole("alert")).toHaveText(/อัตรา VAT ต้องเป็นตัวเลข 0–100/);
+  await expect(page.locator("#item-0-desc")).toHaveValue("ของ");
+  expect((await rest<unknown[]>(`quotation_series_mf?project_id=eq.${pid}&select=id`)).length).toBe(before);
+  await rate.fill("7");
+  await expect(page.locator("#vat-rate-error")).toHaveCount(0);
+  await expect(page.getByText("฿93.46")).toBeVisible(); // 100 incl. 7% VAT
+  expect(errors).toEqual([]);
+});
+
 test("quotation pages fit the screen (no sideways scrolling)", async ({ page }) => {
   await login(page, ADMIN);
   const [q] = await rest<{ id: string; project_id: string }[]>("quotations_mf?select=id,project_id&status=eq.confirmed&limit=1");

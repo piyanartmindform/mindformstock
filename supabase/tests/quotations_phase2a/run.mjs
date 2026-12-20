@@ -96,6 +96,11 @@ await expectError("V4 line discount above line value rejected", () => save(db, n
 await expectError("V5 document discount above items rejected", () => save(db, null, P1, "ชุดอื่น", { doc_no: "X", discount_amount: 999 }, [{ description: "a", quantity: 1, unit_price: 10 }]), /ส่วนลดท้ายเอกสาร/);
 await expectError("V6 duplicate set name in the same project rejected", () => save(db, null, P1, "งานหลัก", { doc_no: "X" }, ITEMS), /มีชุดชื่อ/);
 await expectError("V7 missing set name rejected", () => save(db, null, P1, "", { doc_no: "X" }, ITEMS), /ชื่อชุด/);
+for (const [label, rate] of [["text", "abc"], ["negative", "-5"], ["above 100", "150"], ["exponent", "1e2"]]) {
+  await expectError(`V9 VAT rate ${label} rejected with a clear message`, () => save(db, null, P1, "ชุดอื่น", { doc_no: "X", vat_mode: "inclusive", vat_rate: rate }, ITEMS), /อัตรา VAT ต้องเป็นตัวเลข 0–100/);
+}
+await expectError("V10 unknown VAT mode rejected with a clear message", () => save(db, null, P1, "ชุดอื่น", { doc_no: "X", vat_mode: "half" }, ITEMS), /รูปแบบ VAT/);
+record("V11 rejected VAT saves left no set behind", num((await q(db, "select count(*) n from quotation_series_mf where name = 'ชุดอื่น'"))[0].n) === 0);
 const nSeries = await q(db, "select count(*)::int n from quotation_series_mf");
 record("V8 failed saves left nothing behind (header + items are one transaction)", nSeries[0].n === 3, JSON.stringify(nSeries));
 

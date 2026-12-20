@@ -123,6 +123,14 @@ try {
   record("K4 void rejected: the revision it targeted was superseded meanwhile", b && !b.ok && /สถานะ superseded/.test(b.msg), b && (b.msg || "succeeded"));
   record("K4 still exactly one confirmed revision", (await confirmedCount(s1)) === 1);
 
+  // K7 void the confirmed revision while another tab creates a revision from it
+  const s7 = await newSet(A, `ชุด7 ${tag}`, `${tag}-7`, 700);
+  await call(A, "confirm_quotation", s7);
+  b = await race("K7 void vs create revision from it", () => call(A, "void_quotation", s7, "ทดสอบพร้อมกัน"), () => call(B, "create_quotation_revision", s7));
+  record("K7 create revision rejected: status is re-read after the lock (now void)", b && !b.ok && /ยืนยันหรือถูกแทนที่เท่านั้น/.test(b.msg), b && (b.msg || "succeeded"));
+  const st7 = await statuses(s7);
+  record("K7 no draft copied from the void revision", st7.length === 1 && st7[0].status === "void", JSON.stringify(st7));
+
   // K5 two new sets with the same document number at once
   b = await race("K5 same new number in two sets", () => newSet(A, `ชุด5a ${tag}`, `${tag}-5`, 100), () => newSet(B, `ชุด5b ${tag}`, `${tag}-5`, 100));
   record("K5 second set rejected (number already used)", b && !b.ok && /ถูกใช้แล้ว/.test(b.msg), b && (b.msg || "succeeded"));
