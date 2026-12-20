@@ -15,6 +15,8 @@ import {
   type ProjectStatus,
 } from "@/lib/projects";
 import { formatBaht } from "@/lib/quotations";
+import { OpenDocumentButton } from "../../projects/[id]/documents/OpenDocumentButton";
+import { DOC_KIND_LABEL, DOC_TYPE_LABEL, type DocKind, type DocType } from "@/lib/documents";
 import { StatCard, Panel, PanelHead, StatusPill, EmptyState, RowTable, Row, btnPrimary, linkText } from "../../projects/ui";
 
 export const dynamic = "force-dynamic";
@@ -112,6 +114,19 @@ export default async function CustomerDetailPage({
     isAdmin && projects.length
       ? await supabase.from("project_values_mf").select("project_id, value_before_vat").in("project_id", projects.map((p) => p.id))
       : null;
+  // original documents of this customer's projects: admins only (private bucket, RLS gives others no rows)
+  const docsRes =
+    isAdmin && projects.length
+      ? await supabase
+          .from("project_documents_mf")
+          .select("id, project_id, file_name, file_kind, doc_type, storage_path, created_at", { count: "exact" })
+          .in("project_id", projects.map((p) => p.id))
+          .is("archived_at", null)
+          .order("created_at", { ascending: false })
+          .limit(10)
+      : null;
+  const customerDocs = (docsRes?.data ?? []) as any[];
+  const projectById = new Map<string, any>(projects.map((p) => [p.id, p]));
   const values = isAdmin
     ? new Map<string, number>(((valuesRes?.data ?? []) as any[]).map((v) => [v.project_id, Number(v.value_before_vat)]))
     : null;
@@ -124,7 +139,7 @@ export default async function CustomerDetailPage({
   const warrantyCount = warrantyRes.count ?? warranties.length;
   const openProjects = projects.filter((p) => OPEN_PROJECT_STATUSES.includes(p.status)).length;
   const loadError =
-    customerRes.error ?? salesRes.error ?? deliveriesRes.error ?? warrantyRes.error ?? projectsRes?.error ?? branchesRes?.error ?? valuesRes?.error;
+    customerRes.error ?? salesRes.error ?? deliveriesRes.error ?? warrantyRes.error ?? projectsRes?.error ?? branchesRes?.error ?? valuesRes?.error ?? docsRes?.error;
 
   const counts: Record<Tab, number | null> = {
     overview: null,
@@ -250,6 +265,35 @@ export default async function CustomerDetailPage({
             }
           />
           {customer ? <ProjectList rows={projects} values={values} /> : <EmptyState>ชื่อนี้ยังไม่อยู่ในรายชื่อลูกค้า จึงยังสร้างโปรเจกต์ไม่ได้</EmptyState>}
+        </Panel>
+      )}
+
+      {tab === "projects" && isAdmin && customerDocs.length > 0 && (
+        <Panel>
+          <PanelHead
+            title="เอกสารล่าสุด"
+            sub={shownOf(customerDocs.length, docsRes?.count ?? customerDocs.length, "ไฟล์ต้นฉบับจากทุกโปรเจกต์ของลูกค้านี้ — เห็นเฉพาะ Admin")}
+          />
+          <ul className="divide-y divide-line">
+            {customerDocs.map((d) => {
+              const proj = projectById.get(d.project_id);
+              return (
+                <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                  <span className="min-w-0 text-sm">
+                    <StatusPill className="mr-2">{DOC_KIND_LABEL[d.file_kind as DocKind]}</StatusPill>
+                    <span className="break-all font-semibold text-ink">{d.file_name}</span>
+                    <span className="block text-muted">
+                      {DOC_TYPE_LABEL[d.doc_type as DocType]} · {formatDate(d.created_at)} ·{" "}
+                      <Link href={`/projects/${d.project_id}?tab=documents`} className="font-medium text-[#1676a8] hover:underline">
+                        {proj?.project_code} {proj?.name}
+                      </Link>
+                    </span>
+                  </span>
+                  <OpenDocumentButton path={d.storage_path} className={linkText} label={`เปิดไฟล์ ${d.file_name}`} />
+                </li>
+              );
+            })}
+          </ul>
         </Panel>
       )}
 

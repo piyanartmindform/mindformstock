@@ -13,6 +13,7 @@ import {
   type ProjectStatus,
 } from "@/lib/projects";
 import { QUOTATION_STATUS_LABEL, QUOTATION_STATUS_TONE, formatBaht, type QuotationStatus } from "@/lib/quotations";
+import { ProjectDocuments, type DocRow } from "./documents/ProjectDocuments";
 import { PageHeading, StatCard, Panel, PanelHead, StatusPill, EmptyState, RowTable, Row, btnPrimary, btnSecondary, linkText } from "../ui";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +24,7 @@ const TABS = [
   ["deliveries", "รอบส่ง"],
   ["sales", "ประวัติขายออก"],
   ["quotes", "ใบเสนอราคา"], // admin only
+  ["documents", "เอกสาร"], // admin only
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -56,7 +58,7 @@ export default async function ProjectDetailPage({
   if (!project) notFound();
 
   const isAdmin = role === "admin";
-  const tabs = TABS.filter(([k]) => k !== "quotes" || isAdmin);
+  const tabs = TABS.filter(([k]) => (k !== "quotes" && k !== "documents") || isAdmin);
   const tab: Tab = tabs.some(([k]) => k === searchParams.tab) ? (searchParams.tab as Tab) : "overview";
   const status = project.status as ProjectStatus;
   const isOpen = OPEN_PROJECT_STATUSES.includes(status);
@@ -90,6 +92,16 @@ export default async function ProjectDetailPage({
         .eq("project_id", project.id)
         .order("revision_no", { ascending: false })
     : null;
+  const docsRes = isAdmin
+    ? await supabase
+        .from("project_documents_mf")
+        .select(
+          "id, file_name, file_kind, doc_type, size_bytes, created_at, uploaded_by, quotation_id, archived_at, archive_reason, note, storage_path, quotation:quotations_mf(doc_no, revision_no)"
+        )
+        .eq("project_id", project.id)
+        .order("created_at", { ascending: false })
+    : null;
+  const docs = (docsRes?.data ?? []) as unknown as DocRow[];
   const quotes = (quotesRes?.data ?? []) as any[];
   const series = groupSeries(quotes);
   const confirmed = quotes.filter((x) => x.status === "confirmed");
@@ -104,7 +116,10 @@ export default async function ProjectDetailPage({
     )?.full_name ?? null;
   const openExpected = expected.filter((e) => e.status === "open");
   const doneDeliveries = deliveries.filter((d) => DONE_DELIVERY.includes(d.status)).length;
-  const loadFailed = expectedRes.error || outsRes.error || deliveriesRes.error || quotesRes?.error;
+  const loadFailed = expectedRes.error || outsRes.error || deliveriesRes.error || quotesRes?.error || docsRes?.error;
+  const people = Object.fromEntries(
+    ((directoryRes.data ?? []) as { id: string; full_name: string | null }[]).map((u) => [u.id, u.full_name ?? ""])
+  );
 
   const counts: Record<Tab, number | null> = {
     overview: null,
@@ -112,6 +127,7 @@ export default async function ProjectDetailPage({
     deliveries: deliveries.length,
     sales: outsCount,
     quotes: series.length,
+    documents: docs.filter((d) => !d.archived_at).length,
   };
 
   return (
@@ -427,6 +443,23 @@ export default async function ProjectDetailPage({
               </div>
             </>
           )}
+        </Panel>
+      )}
+
+      {tab === "documents" && isAdmin && (
+        <Panel>
+          <PanelHead
+            title="เอกสาร"
+            sub="ไฟล์ต้นฉบับของโปรเจกต์นี้ (ใบเสนอราคา แบบ รูปหน้างาน) — เก็บแบบส่วนตัว เห็นเฉพาะ Admin"
+          />
+          <ProjectDocuments
+            projectId={project.id}
+            docs={docs}
+            quotes={quotes
+              .filter((x) => x.status !== "void")
+              .map((x) => ({ id: x.id, label: `${x.series?.name ?? ""} · ${x.doc_no} Rev.${x.revision_no}` }))}
+            people={people}
+          />
         </Panel>
       )}
 

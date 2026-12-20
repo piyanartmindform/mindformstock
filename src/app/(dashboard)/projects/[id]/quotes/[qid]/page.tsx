@@ -16,6 +16,8 @@ import {
 } from "@/lib/quotations";
 import { PageHeading, Panel, PanelHead, StatusPill, linkText } from "../../../ui";
 import { QuotationActions } from "./QuotationActions";
+import { OpenDocumentButton } from "../../documents/OpenDocumentButton";
+import { DOC_KIND_LABEL, type DocKind } from "@/lib/documents";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +28,7 @@ export default async function QuotationPage({
   searchParams,
 }: {
   params: { id: string; qid: string };
-  searchParams: { saved?: string; confirmed?: string; voided?: string };
+  searchParams: { saved?: string; confirmed?: string; voided?: string; imported?: string };
 }) {
   // quotations and prices are admin-only (also enforced by RLS: non-admins read no rows)
   const role = await getCurrentUserRole();
@@ -48,7 +50,7 @@ export default async function QuotationPage({
   }
   if (!q) notFound();
 
-  const [{ data: revisions }, { data: events }, { data: directory }] = await Promise.all([
+  const [{ data: revisions }, { data: events }, { data: directory }, { data: linkedDocs }, { data: extractions }] = await Promise.all([
     supabase
       .from("quotations_mf")
       .select("id, doc_no, revision_no, status, subtotal, doc_date")
@@ -56,7 +58,23 @@ export default async function QuotationPage({
       .order("revision_no", { ascending: false }),
     supabase.from("quotation_events_mf").select("id, action, actor, at, detail").eq("quotation_id", q.id).order("at", { ascending: false }),
     supabase.rpc("mf_user_directory"),
+    supabase
+      .from("project_documents_mf")
+      .select("id, file_name, file_kind, storage_path, archived_at")
+      .eq("quotation_id", q.id)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("document_extractions_mf")
+      .select("id, method, warnings, created_at, document:project_documents_mf(id, file_name, file_kind, storage_path, archived_at)")
+      .eq("quotation_id", q.id)
+      .order("created_at", { ascending: false }),
   ]);
+  const imports = (extractions ?? []) as any[];
+  // files of this quotation: linked ones + the files it was imported from (once each)
+  const sourceDocs = new Map<string, any>();
+  for (const d of (linkedDocs ?? []) as any[]) sourceDocs.set(d.id, { ...d, imported: false });
+  for (const x of imports) if (x.document) sourceDocs.set(x.document.id, { ...x.document, imported: true });
+  const importWarnings: string[] = imports[0]?.warnings ?? [];
   const names = new Map(((directory ?? []) as { id: string; full_name: string | null }[]).map((u) => [u.id, u.full_name ?? "-"]));
   const status = q.status as QuotationStatus;
   const items = ((q.quotation_items_mf ?? []) as any[]).sort((a, b) => a.line_no - b.line_no);
@@ -81,6 +99,20 @@ export default async function QuotationPage({
         }
       />
 
+      {searchParams.imported === "1" && status === "draft" && (
+        <div role="status" className="rounded-[10px] border border-[#f1d9a6] bg-[#fff8e8] px-4 py-3 text-sm text-[#6b4a07]">
+          <p className="font-semibold">นำเข้า {items.length} รายการจาก &ldquo;{imports[0]?.document?.file_name}&rdquo; เป็นฉบับร่างแล้ว</p>
+          <p className="mt-0.5">ตรวจรายการและยอดด้านล่าง แก้ไขได้ด้วย &ldquo;แก้ไขฉบับร่าง&rdquo; — ยังไม่นับมูลค่าจนกว่าจะกดยืนยัน</p>
+          {importWarnings.length > 0 && (
+            <ul className="mt-2 list-disc space-y-0.5 pl-5">
+              {importWarnings.slice(0, 8).map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+              {importWarnings.length > 8 && <li>และอีก {importWarnings.length - 8} รายการ</li>}
+            </ul>
+          )}
+        </div>
+      )}
       {searchParams.saved === "1" && <Notice>✓ บันทึกฉบับร่างแล้ว — เมื่อลูกค้าตกลง กด &ldquo;ลูกค้ายืนยันฉบับนี้&rdquo;</Notice>}
       {searchParams.confirmed === "1" && status === "confirmed" && <Notice>✓ บันทึกว่าลูกค้ายืนยันฉบับนี้แล้ว มูลค่างานของโปรเจกต์อัปเดตแล้ว</Notice>}
       {searchParams.voided === "1" && status === "void" && <Notice>✓ ยกเลิกใบเสนอราคาแล้ว และบันทึกเหตุผลไว้ในประวัติ</Notice>}
@@ -179,6 +211,31 @@ export default async function QuotationPage({
           </ul>
         </Panel>
 
+        <Panel className="lg:col-span-2">
+          <PanelHead
+            title="เอกสารต้นฉบับ"
+            sub="ไฟล์ที่ผูกกับฉบับนี้ หรือที่ใช้นำเข้ารายการ — เก็บแบบส่วนตัว"
+            action={<Link href={`/projects/${params.id}?tab=documents`} className={linkText}>เอกสารทั้งหมด</Link>}
+          />
+          {sourceDocs.size === 0 ? (
+            <p className="text-sm text-muted">ยังไม่มีไฟล์ — อัปโหลดในแท็บ &ldquo;เอกสาร&rdquo; ของโปรเจกต์ แล้วผูกกับใบเสนอราคานี้</p>
+          ) : (
+            <ul className="divide-y divide-line">
+              {Array.from(sourceDocs.values()).map((d) => (
+                <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                  <span className="min-w-0 break-all text-sm">
+                    <StatusPill className="mr-2">{DOC_KIND_LABEL[d.file_kind as DocKind]}</StatusPill>
+                    <span className="font-semibold text-ink">{d.file_name}</span>
+                    {d.imported && <span className="text-muted"> · ใช้นำเข้ารายการ</span>}
+                    {d.archived_at && <span className="text-muted"> · เก็บถาวรแล้ว</span>}
+                  </span>
+                  <OpenDocumentButton path={d.storage_path} className={linkText} label={`เปิดไฟล์ ${d.file_name}`} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Panel>
+
         <Panel>
           <PanelHead title="ประวัติ" sub="บันทึกอัตโนมัติทุกครั้งที่สร้าง แก้ไข ยืนยัน หรือยกเลิก" />
           <ol className="space-y-3">
@@ -191,6 +248,9 @@ export default async function QuotationPage({
                     <> · มูลค่า {formatBaht(e.detail.before.subtotal)} → {formatBaht(e.detail.after.subtotal)}</>
                   )}
                   {e.action === "voided" && e.detail?.reason && <> · เหตุผล: {e.detail.reason}</>}
+                  {e.action === "imported" && e.detail?.file_name && (
+                    <> · จาก {e.detail.file_name}{Number(e.detail.warnings) > 0 && <> ({e.detail.warnings} ข้อสังเกต)</>}</>
+                  )}
                 </p>
               </li>
             ))}

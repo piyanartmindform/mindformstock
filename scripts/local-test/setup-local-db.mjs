@@ -53,6 +53,7 @@ local("supabase/local/reset-public.sql");
 local(SCHEMA);
 local("supabase/migrations/20261219000000_projects_phase1.sql");
 local("supabase/migrations/20261220000000_quotations_phase2a.sql");
+local("supabase/migrations/20261221000000_documents_phase2b.sql");
 
 // fake auth users via the LOCAL auth admin API (service key of the local stack only)
 for (const [role, u] of Object.entries(FAKE_USERS)) {

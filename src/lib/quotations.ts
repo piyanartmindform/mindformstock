@@ -141,4 +141,5 @@ export const QUOTATION_EVENT_LABEL: Record<string, string> = {
   reconfirmed: "กลับมาใช้ฉบับนี้",
   voided: "ยกเลิก",
   revision_created: "สร้างจากฉบับก่อนหน้า",
+  imported: "นำเข้ารายการจากไฟล์",
 };
