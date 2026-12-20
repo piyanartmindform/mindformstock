@@ -6,7 +6,10 @@
 //  2. Docker itself is local: DOCKER_HOST (if set) and the active context endpoint must be npipe://, unix://, or
 //     tcp:// to 127.0.0.1 / [::1] / localhost. ssh://, any other host and the wildcards 0.0.0.0 / [::] are refused;
 //  3. the container is this repo's local DB (supabase_db_<project_id from supabase/config.jsonc>), running, with its
-//     Postgres port published on loopback ONLY (127.0.0.1 / [::1]); a wildcard binding (0.0.0.0 / [::]) is refused
+//     Postgres port published on loopback (127.0.0.1 / [::1]) or on all interfaces (0.0.0.0 / [::]) - the owner
+//     accepted the wildcard because Docker Desktop 29 + Supabase CLI 3.7 cannot publish on loopback only; the SQL
+//     itself never uses that port (it runs through `docker exec` on the local Docker). A specific other address
+//     (e.g. a LAN IP) is refused
 //     because it exposes the database to the network.
 // Any failed check throws: the test FAILS, it is never skipped.
 //  4. every statement that changes data or privileges runs in ONE transaction that first checks
@@ -18,8 +21,9 @@ import { readFileSync } from "node:fs";
 const LOCAL_HOSTS = ["127.0.0.1", "localhost"];
 /** npipe:// or unix:// (same machine), or tcp:// to loopback. ssh://, other hosts and 0.0.0.0 / [::] are refused. */
 export const isLocalDockerEndpoint = (e: string) => /^(npipe:\/\/|unix:\/\/|tcp:\/\/(127\.0\.0\.1|\[::1\]|localhost):\d+\/?$)/.test(e);
-/** A published port as `docker port` prints it: loopback only (127.0.0.1 / [::1]); wildcards are refused. */
-export const isLoopbackBinding = (p: string) => /^(127\.0\.0\.1|\[::1\]):\d+$/.test(p);
+/** A published port as `docker port` prints it: loopback (127.0.0.1 / [::1]) or the all-interfaces wildcard
+ *  (0.0.0.0 / [::], owner decision - see the header). Any specific other address is refused. */
+export const isLocalBinding = (p: string) => /^(127\.0\.0\.1|\[::1\]|0\.0\.0\.0|\[::\]):\d+$/.test(p);
 
 function run(cmd: string, args: string[], input?: string) {
   return spawnSync(cmd, args, { input, encoding: "utf8" });
@@ -41,10 +45,9 @@ function container(): string {
   const name = `supabase_db_${projectId}`;
   if (run("docker", ["inspect", "-f", "{{.State.Running}}", name]).stdout.trim() !== "true") throw new Error(`localDb: ${name} is not running`);
   const ports = run("docker", ["port", name, "5432/tcp"]).stdout.trim().split(/\r?\n/).filter(Boolean);
-  if (!ports.length || !ports.every(isLoopbackBinding)) {
+  if (!ports.length || !ports.every(isLocalBinding)) {
     throw new Error(
-      `localDb: ${name} publishes [${ports.join(", ")}] - not loopback-only. Bind Docker's published ports to 127.0.0.1 ` +
-        `(Docker Desktop > Settings > Docker Engine: "ip": "127.0.0.1"), restart the local stack, then run again.`,
+      `localDb: ${name} publishes [${ports.join(", ")}] - not a local binding (expected 127.0.0.1, [::1], 0.0.0.0 or [::]) - refusing`,
     );
   }
   checked = name;

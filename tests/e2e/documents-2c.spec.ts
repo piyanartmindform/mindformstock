@@ -3,7 +3,7 @@
 // Writing tests use a fresh project each run.
 import { test, expect, type Page } from "@playwright/test";
 import { ADMIN, STAFF, PASSWORD, login } from "./helpers";
-import { assertLocalTestDb, guardSelfTest, isLocalDockerEndpoint, isLoopbackBinding, localRead, withAiMode, withoutSelect } from "./localDb";
+import { assertLocalTestDb, guardSelfTest, isLocalDockerEndpoint, isLocalBinding, localRead, withAiMode, withoutSelect } from "./localDb";
 
 const CUSTOMER_A = "e2e20000-0000-4000-8000-000000000001";
 const FIX = "tests/fixtures/documents";
@@ -457,7 +457,7 @@ test("local DB helper: refuses to change anything unless the database says it is
   expect(localRead("select environment || '/' || ai_extract_mode from public.runtime_settings_mf")).toBe(before); // rolled back
 });
 
-test("local DB helper: Docker target rules accept loopback only", async () => {
+test("local DB helper: Docker endpoint must be local/loopback; DB port binding must be local", async () => {
   desktopOnly();
   for (const ok of ["npipe:////./pipe/dockerDesktopLinuxEngine", "unix:///var/run/docker.sock", "tcp://127.0.0.1:2375", "tcp://[::1]:2376", "tcp://localhost:2375"]) {
     expect(isLocalDockerEndpoint(ok), ok).toBe(true);
@@ -465,6 +465,7 @@ test("local DB helper: Docker target rules accept loopback only", async () => {
   for (const bad of ["", "tcp://0.0.0.0:2375", "tcp://[::]:2375", "tcp://192.168.1.20:2375", "tcp://docker.example.com:2376", "ssh://user@host", "tcp://127.0.0.1.evil.com:2375"]) {
     expect(isLocalDockerEndpoint(bad), bad).toBe(false);
   }
-  for (const ok of ["127.0.0.1:54322", "[::1]:54322"]) expect(isLoopbackBinding(ok), ok).toBe(true);
-  for (const bad of ["0.0.0.0:54322", "[::]:54322", "192.168.1.20:54322", ":::54322", "127.0.0.1"]) expect(isLoopbackBinding(bad), bad).toBe(false);
+  // port binding: loopback or the all-interfaces wildcard (owner decision); a specific other address is refused
+  for (const ok of ["127.0.0.1:54322", "[::1]:54322", "0.0.0.0:54322", "[::]:54322"]) expect(isLocalBinding(ok), ok).toBe(true);
+  for (const bad of ["192.168.1.20:54322", "10.0.0.5:54322", "[fe80::1]:54322", ":::54322", "127.0.0.1", "0.0.0.0"]) expect(isLocalBinding(bad), bad).toBe(false);
 });
