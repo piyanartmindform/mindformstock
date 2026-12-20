@@ -269,7 +269,7 @@ export function NewDeliveryForm({
       <Input label="เลขที่ PO อ้างอิง" name="po_number" placeholder="เลข PO ของลูกค้า (ถ้ามี)" />
       <Input label="วันนัดส่ง/ติดตั้ง" name="scheduled_date" type="date" />
       <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium text-gray-700">ที่อยู่ส่ง</label>
+        <label className="text-sm font-medium text-gray-700 md:text-xs">ที่อยู่ส่ง</label>
         <textarea
           name="delivery_address"
           rows={3}
@@ -288,7 +288,7 @@ export function NewDeliveryForm({
         placeholder="เช่น 081-234-5678"
       />
       <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium text-gray-700">หมายเหตุ</label>
+        <label className="text-sm font-medium text-gray-700 md:text-xs">หมายเหตุ</label>
         <textarea name="note" rows={2} className={textarea} />
       </div>
 

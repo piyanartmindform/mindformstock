@@ -106,7 +106,7 @@ export function ProjectField({
         <input type="hidden" name="project_id" value={defaultProjectId} />
         {defaultProjectId ? (
           <div className="flex flex-col gap-1.5">
-            <span className="text-sm font-medium text-gray-700">โปรเจกต์</span>
+            <span className="text-sm font-medium text-gray-700 md:text-xs">โปรเจกต์</span>
             <div className="flex min-h-12 items-center rounded-xl border border-gray-200 bg-gray-50 px-4 text-base text-gray-700 md:min-h-10 md:text-sm">
               {defaultProjectName || "โปรเจกต์ที่เชื่อมไว้"}
             </div>
@@ -134,7 +134,7 @@ export function ProjectField({
   return (
     <div className="space-y-3">
       <div className="flex flex-col gap-1.5">
-        <label htmlFor="project_id" className="text-sm font-medium text-gray-700">โปรเจกต์ (ไม่บังคับ)</label>
+        <label htmlFor="project_id" className="text-sm font-medium text-gray-700 md:text-xs">โปรเจกต์ (ไม่บังคับ)</label>
         <select
           id="project_id"
           name="project_id"

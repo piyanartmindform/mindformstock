@@ -49,7 +49,7 @@ function PartsList({
 }: { label: string; items: string[]; setItems: (v: string[]) => void; placeholder: string }) {
   return (
     <div className="flex flex-col gap-2">
-      <label className="text-sm font-medium text-gray-700">{label}</label>
+      <label className="text-sm font-medium text-gray-700 md:text-xs">{label}</label>
       {items.map((v, i) => (
         <div key={i} className="flex gap-2">
           <input
@@ -205,7 +205,7 @@ export function NewConversionForm({ products, initial }: { products: Product[]; 
         defaultValue={initial?.converted_date ?? new Date().toISOString().slice(0, 10)}
       />
       <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium text-gray-700">โน้ต</label>
+        <label className="text-sm font-medium text-gray-700 md:text-xs">โน้ต</label>
         <textarea
           name="note"
           rows={2}

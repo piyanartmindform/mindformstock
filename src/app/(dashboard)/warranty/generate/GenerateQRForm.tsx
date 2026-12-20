@@ -48,7 +48,7 @@ export function GenerateQRForm({ nextNumber }: { nextNumber: number }) {
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <div className="flex flex-col gap-1.5">
-        <label className="text-sm font-medium text-gray-700">Prefix (ตัวอักษรนำหน้า)</label>
+        <label className="text-sm font-medium text-gray-700 md:text-xs">Prefix (ตัวอักษรนำหน้า)</label>
         <input
           value={prefix}
           onChange={(e) => setPrefix(e.target.value.toUpperCase())}
@@ -61,7 +61,7 @@ export function GenerateQRForm({ nextNumber }: { nextNumber: number }) {
 
       <div className="grid grid-cols-2 gap-3">
         <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-gray-700">เลขเริ่มต้น</label>
+          <label className="text-sm font-medium text-gray-700 md:text-xs">เลขเริ่มต้น</label>
           <input
             type="number"
             inputMode="numeric"
@@ -73,7 +73,7 @@ export function GenerateQRForm({ nextNumber }: { nextNumber: number }) {
           />
         </div>
         <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-gray-700">จำนวน (ดวง)</label>
+          <label className="text-sm font-medium text-gray-700 md:text-xs">จำนวน (ดวง)</label>
           <input
             type="number"
             inputMode="numeric"

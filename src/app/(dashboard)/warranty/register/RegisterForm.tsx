@@ -309,7 +309,7 @@ export function RegisterForm({
         )}
         {/* QR Code */}
         <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-gray-700">รหัส QR สติ๊กเกอร์ *</label>
+          <label className="text-sm font-medium text-gray-700 md:text-xs">รหัส QR สติ๊กเกอร์ *</label>
           <div className="flex gap-2">
             <input
               value={code}
@@ -341,7 +341,7 @@ export function RegisterForm({
 
         {/* Dates */}
         <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-gray-700">วันที่เริ่มรับประกัน *</label>
+          <label className="text-sm font-medium text-gray-700 md:text-xs">วันที่เริ่มรับประกัน *</label>
           <input
             type="date"
             value={purchaseDate}
@@ -354,7 +354,7 @@ export function RegisterForm({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-gray-700">ระยะประกัน (ปี)</label>
+          <label className="text-sm font-medium text-gray-700 md:text-xs">ระยะประกัน (ปี)</label>
           <input
             type="number"
             inputMode="decimal"
@@ -376,7 +376,7 @@ export function RegisterForm({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <label className="text-sm font-medium text-gray-700">หมายเหตุ</label>
+          <label className="text-sm font-medium text-gray-700 md:text-xs">หมายเหตุ</label>
           <textarea
             name="notes"
             rows={2}

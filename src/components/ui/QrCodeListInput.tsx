@@ -57,7 +57,7 @@ export function QrCodeListInput({ label, codes, onChange, validate }: QrCodeList
 
   return (
     <div className="flex flex-col gap-2">
-      <label className="text-sm font-medium text-gray-700">{label} *</label>
+      <label className="text-sm font-medium text-gray-700 md:text-xs">{label} *</label>
 
       <div className="flex gap-2">
         <input
