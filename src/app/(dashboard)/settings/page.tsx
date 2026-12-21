@@ -11,6 +11,7 @@ export default async function SettingsPage() {
     { href: "/settings/profile", label: "โปรไฟล์", icon: "👤" },
     { href: "/settings/categories", label: "หมวดหมู่สินค้า", icon: "🏷️" },
     ...(isAdmin ? [{ href: "/settings/users", label: "จัดการ User", icon: "👥" }] : []),
+    ...(isAdmin ? [{ href: "/settings/ai", label: "AI อ่านเอกสาร", icon: "🤖" }] : []),
   ];
 
   return (

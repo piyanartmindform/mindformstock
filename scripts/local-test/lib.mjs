@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 
 export const MINDFORM_REF = "bttgvxzbggexjazgyuhy";
 export const APP_PORT = 3100;
+export const FAKE_OPENAI_PORT = 3199; // tests/e2e/fakeOpenAI.ts (no real AI call in local tests)
 // project_id in supabase/config.jsonc; names the local Docker containers (supabase_db_<id>, ...)
 export const LOCAL_PROJECT_ID = "mindform_stock";
 

@@ -56,6 +56,7 @@ local("supabase/migrations/20261220000000_quotations_phase2a.sql");
 local("supabase/migrations/20261221000000_documents_phase2b.sql");
 local("supabase/migrations/20261222000000_documents_phase2c.sql");
 local("supabase/migrations/20261223000000_smart_import.sql");
+local("supabase/migrations/20261224000000_ai_reading.sql");
 // This is the LOCAL test database: mark it so (the migration's default is 'production' + AI off). Only here may
 // the mock reader store results; Production stays 'production' + 'off' and no API role can change it.
 local("(mark as test database)", "update public.runtime_settings_mf set environment = 'test', ai_extract_mode = 'mock', updated_at = now();");

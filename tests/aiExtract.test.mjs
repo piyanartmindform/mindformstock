@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 register("./helpers/alias-hooks.mjs", import.meta.url);
-const { aiMode, mockExtraction, aiResultToRows, isAiResult, AI_TABLE_HEADER } = await import("../src/lib/aiExtract.ts");
+const { allowedAiModes, mockExtraction, aiResultToRows, isAiResult, AI_TABLE_HEADER } = await import("../src/lib/aiExtract.ts");
 const { suggestHeaderRow, suggestMapping, buildRows, findDocumentTotals } = await import("../src/lib/importMapping.ts");
 const { previewTotals } = await import("../src/lib/quotations.ts");
 const { formatMoney, isCurrency } = await import("../src/lib/supplierQuotes.ts");
@@ -18,12 +18,16 @@ function review(result) {
   return { rows, h, map, parsed, items: parsed.filter((r) => r.item).map((r) => r.item), totals: findDocumentTotals(rows, h, map, parsed) };
 }
 
-test("AI mode: off by default, mock only when asked, never in Production", () => {
-  assert.equal(aiMode({}), "off");
-  assert.equal(aiMode({ MF_AI_MODE: "mock" }), "mock");
-  assert.equal(aiMode({ MF_AI_MODE: "mock", VERCEL_ENV: "preview" }), "mock");
-  assert.equal(aiMode({ MF_AI_MODE: "mock", VERCEL_ENV: "production" }), "off");
-  assert.equal(aiMode({ MF_AI_MODE: "live" }), "off"); // no live reader in this phase
+test("AI readers allowed by the app: none by default, mock never in Production, live only with a key", () => {
+  assert.deepEqual(allowedAiModes({}), []);
+  assert.deepEqual(allowedAiModes({ MF_AI_MODE: "mock" }), ["mock"]);
+  assert.deepEqual(allowedAiModes({ MF_AI_MODE: "mock", VERCEL_ENV: "preview" }), ["mock"]);
+  assert.deepEqual(allowedAiModes({ MF_AI_MODE: "mock", VERCEL_ENV: "production" }), []);
+  assert.deepEqual(allowedAiModes({ MF_AI_MODE: "live" }), []); // no key, no live reader
+  assert.deepEqual(allowedAiModes({ MF_AI_MODE: "live", OPENAI_API_KEY: "  " }), []);
+  assert.deepEqual(allowedAiModes({ MF_AI_MODE: "live", OPENAI_API_KEY: "k", VERCEL_ENV: "production" }), ["live"]);
+  assert.deepEqual(allowedAiModes({ MF_AI_MODE: "mock,live", OPENAI_API_KEY: "k", VERCEL_ENV: "production" }), ["live"]);
+  assert.deepEqual(allowedAiModes({ MF_AI_MODE: "mock, live", OPENAI_API_KEY: "k" }), ["mock", "live"]);
 });
 
 test("reader table maps itself: every field found from the header, no manual setup", () => {

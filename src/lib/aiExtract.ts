@@ -1,6 +1,7 @@
-// "Read with AI" (Phase 2C, AI OFF): what a reader returns for a PDF/photo, and the MOCK reader used until the
-// owner approves C1–C6. Nothing here calls an AI provider or sends a file anywhere. A result is turned into a plain
-// table so it goes through the same review as Excel/CSV (importMapping.buildRows) and the same database import.
+// "Read with AI": what a reader returns for a PDF/photo, and the MOCK reader used in local tests. The real reader
+// (Phase 2D, OpenAI) is in aiOpenAI.ts and returns the same shape. A result is turned into a plain table so it goes
+// through the same review as Excel/CSV (importMapping.buildRows) and the same database import. Nothing here calls a
+// provider.
 import type { DocType } from "./documents";
 
 export type AiItem = {
@@ -12,6 +13,11 @@ export type AiItem = {
   unit_price: string;
   discount_amount?: string | null;
   line_total?: string | null;
+  // Phase 2D (real reader): printed separately on some quotations; copied as printed, never computed
+  material_unit_price?: string | null;
+  labour_unit_price?: string | null;
+  discount_percent?: string | null;
+  uncertain?: string | null; // what the reader could not read clearly on this line
 };
 export type AiHeader = {
   doc_no?: string | null;
@@ -26,18 +32,23 @@ export type AiResult = {
   mock?: boolean;
   header: AiHeader;
   items: AiItem[];
-  totals: { subtotal?: string; vat?: string; total?: string };
+  // gross = before the bill discount; discount (+ its % when printed) = the bill discount; subtotal = before VAT
+  totals: { gross?: string; discount?: string; discount_percent?: string; subtotal?: string; vat?: string; total?: string };
   notes?: string[];
 };
 
-export type AiMode = "off" | "mock";
+export type AiMode = "off" | "mock" | "live";
 export const MOCK_MODEL = "mock";
 
-// MF_AI_MODE=mock turns on the mock reader for local/preview testing. It is always off in Production, and there is
-// no "live" mode in this phase.
-export function aiMode(env: Record<string, string | undefined> = process.env): AiMode {
-  if (env.VERCEL_ENV === "production") return "off";
-  return env.MF_AI_MODE === "mock" ? "mock" : "off";
+// Which readers this deployment may use (MF_AI_MODE, comma-separated): "mock" (fake data, never in Production) and
+// "live" (OpenAI, only with OPENAI_API_KEY set). The database picks one of them (runtime_settings_mf, switched by an
+// admin): see aiGate.aiReadMode. Unset = none.
+export function allowedAiModes(env: Record<string, string | undefined> = process.env): Exclude<AiMode, "off">[] {
+  const asked = (env.MF_AI_MODE ?? "").split(",").map((s) => s.trim());
+  const out: Exclude<AiMode, "off">[] = [];
+  if (asked.includes("mock") && env.VERCEL_ENV !== "production") out.push("mock");
+  if (asked.includes("live") && (env.OPENAI_API_KEY ?? "").trim() !== "") out.push("live");
+  return out;
 }
 
 // Fixed, obviously fake content. It does not depend on the file's bytes: the file is not read at all.
@@ -71,18 +82,39 @@ export function mockExtraction(docType: DocType, fileName: string): AiResult {
 
 // Header words match importMapping's suggestions exactly, and the totals labels are ones its summary-row rules
 // recognise, so the review screen maps and compares a reader result with no manual setup.
+// Split (material/labour) and % discount columns appear only when the reader found them.
 export const AI_TABLE_HEADER = ["รหัสสินค้า", "รายละเอียด", "กลุ่มงาน", "หน่วย", "จำนวน", "ราคาต่อหน่วย", "ส่วนลด", "จำนวนเงิน"];
+const SPLIT_HEADER = ["ค่าวัสดุ ต่อหน่วย", "ค่าแรง ต่อหน่วย"];
+const PERCENT_HEADER = ["ส่วนลด %"];
 export function aiResultToRows(r: AiResult): string[][] {
   const s = (v: string | null | undefined) => (v ?? "").toString();
-  const rows = [AI_TABLE_HEADER];
-  for (const it of r.items ?? [])
-    rows.push([s(it.item_code), s(it.description), s(it.group_name), s(it.unit), s(it.quantity), s(it.unit_price), s(it.discount_amount), s(it.line_total)]);
+  const items = r.items ?? [];
+  const split = items.some((it) => s(it.material_unit_price) !== "" || s(it.labour_unit_price) !== "");
+  const pct = items.some((it) => s(it.discount_percent) !== "");
+  const header = [...AI_TABLE_HEADER.slice(0, 6), ...(split ? SPLIT_HEADER : []), "ส่วนลด", ...(pct ? PERCENT_HEADER : []), "จำนวนเงิน"];
+  const rows = [header];
+  for (const it of items)
+    rows.push([
+      s(it.item_code), s(it.description), s(it.group_name), s(it.unit), s(it.quantity), s(it.unit_price),
+      ...(split ? [s(it.material_unit_price), s(it.labour_unit_price)] : []),
+      // a printed % wins over the baht figure next to it (the review computes the baht and checks the line total)
+      s(it.discount_percent) !== "" ? "" : s(it.discount_amount), ...(pct ? [s(it.discount_percent)] : []), s(it.line_total),
+    ]);
   const t = r.totals ?? {};
-  const pad = (label: string, v: string) => ["", label, "", "", "", "", "", v];
-  if (t.subtotal) rows.push(pad("รวมเป็นเงิน", t.subtotal));
+  const pad = (label: string, v: string) => ["", label, ...Array(header.length - 3).fill(""), v];
+  if (t.discount) {
+    if (t.gross) rows.push(pad("รวมเป็นเงิน", t.gross));
+    rows.push(pad(t.discount_percent ? `ส่วนลดท้ายบิล ${t.discount_percent}%` : "ส่วนลดท้ายบิล", t.discount));
+    if (t.subtotal) rows.push(pad("รวมหลังหักส่วนลด", t.subtotal));
+  } else if (t.subtotal) rows.push(pad("รวมเป็นเงิน", t.subtotal));
   if (t.vat) rows.push(pad("ภาษีมูลค่าเพิ่ม", t.vat));
   if (t.total) rows.push(pad("รวมทั้งสิ้น", t.total));
   return rows;
+}
+
+// lines the reader marked as unclear, with their row number in the review table (row 1 = the header)
+export function aiDoubts(r: AiResult): { rowNo: number; text: string }[] {
+  return (r.items ?? []).flatMap((it, i) => (it.uncertain && it.uncertain.trim() ? [{ rowNo: i + 2, text: it.uncertain.trim() }] : []));
 }
 
 // minimal shape check of a stored result before it is shown (the database checks items is an array)

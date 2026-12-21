@@ -5,9 +5,10 @@ import { getCurrentUserRole } from "@/lib/auth";
 import { AI_READABLE, IMPORTABLE, type DocKind, type DocType } from "@/lib/documents";
 import { isAiResult, type AiResult } from "@/lib/aiExtract";
 import { aiReadMode } from "@/lib/aiGate";
+import { costUsd, readerModel, reserveUsd } from "@/lib/aiOpenAI";
 import { PageHeading, linkText } from "../../../../ui";
 import { ImportWizard, type ImportTarget, type SavedMapping } from "./ImportWizard";
-import { ReadDocument } from "./ReadDocument";
+import { ReadDocument, type LiveInfo } from "./ReadDocument";
 import { SourceSplit } from "../../SourceSplit";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +36,8 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
   ]);
   if (!project) notFound();
   const isSheet = !!doc && IMPORTABLE.includes(doc.file_kind);
-  const isReadable = !!doc && AI_READABLE.includes(doc.file_kind) && (await aiReadMode(supabase)) !== "off";
+  const readMode = doc && AI_READABLE.includes(doc.file_kind) ? await aiReadMode(supabase) : "off";
+  const isReadable = readMode !== "off";
   if (!doc || doc.project_id !== project.id || doc.archived_at || !(isSheet || isReadable)) redirect(back);
 
   const purpose = doc.doc_type === "supplier_quote" ? "supplier" : "sales";
@@ -55,28 +57,53 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
   );
 
   // PDF/photo: the latest unused reader result, or a button to read the document first
-  let aiSource: { extractionId: string; model: string; result: AiResult } | null = null;
+  let aiSource: { extractionId: string; model: string; result: AiResult; costUsd: number | null; reused: boolean } | null = null;
   const source = { path: doc.storage_path, fileName: doc.file_name, kind: doc.file_kind };
   if (!isSheet) {
     const { data: x } = await supabase
       .from("document_extractions_mf")
-      .select("id, model, result")
+      .select("id, model, result, est_cost_usd, source")
       .eq("document_id", doc.id)
       .eq("method", "ai")
       .eq("status", "extracted")
       .order("created_at", { ascending: false })
       .limit(1)
-      .maybeSingle<{ id: string; model: string; result: unknown }>();
-    if (x && isAiResult(x.result)) aiSource = { extractionId: x.id, model: x.model, result: x.result };
-    if (!aiSource)
+      .maybeSingle<{ id: string; model: string; result: unknown; est_cost_usd: number | string | null; source: { reused_from?: string } | null }>();
+    if (x && isAiResult(x.result))
+      aiSource = {
+        extractionId: x.id,
+        model: x.model,
+        result: x.result,
+        costUsd: x.est_cost_usd === null ? null : Number(x.est_cost_usd),
+        reused: !!x.source?.reused_from,
+      };
+    if (!aiSource) {
+      // live: what a read costs, and what is left this month (shown before the admin presses the button)
+      let live: LiveInfo | null = null;
+      const model = readerModel();
+      if (readMode === "live" && model) {
+        const { data: st } = await supabase.rpc("get_ai_reading_status");
+        const kind = doc.file_kind === "pdf" ? "pdf" : "image";
+        live = {
+          model,
+          typicalUsd: costUsd(model, { input_tokens: kind === "pdf" ? 9000 : 18000, output_tokens: 4000, cached_tokens: 0 }),
+          maxUsd: reserveUsd(model, kind, kind === "pdf" ? Number(st?.max_pages ?? 10) : 1),
+          spentUsd: Number(st?.month_spent_usd ?? 0),
+          budgetUsd: Number(st?.monthly_budget_usd ?? 0),
+          readsToday: Number(st?.my_reads_today ?? 0),
+          readsPerDay: Number(st?.daily_reads_per_user ?? 0),
+          maxPages: Number(st?.max_pages ?? 10),
+        };
+      }
       return (
         <div className="mx-auto w-full max-w-[1600px] space-y-5 px-3 pb-8 pt-5 sm:px-5 md:px-8 md:pt-7">
           {heading}
           <SourceSplit source={source} dataLabel="อ่านข้อมูล">
-            <ReadDocument documentId={doc.id} fileName={doc.file_name} cancelHref={back} />
+            <ReadDocument documentId={doc.id} fileName={doc.file_name} cancelHref={back} live={live} />
           </SourceSplit>
         </div>
       );
+    }
   }
 
   const targets: ImportTarget[] = [];

@@ -378,7 +378,7 @@ function DocItem({
         </div>
       </div>
       {AI_READABLE.includes(doc.file_kind) && !isArchived && !aiEnabled && (
-        <p className="mt-2 text-xs text-muted">อ่านข้อมูลจาก PDF/รูปอัตโนมัติ: ยังไม่เปิดใช้ (รออนุมัติ) — ตอนนี้เก็บไฟล์ไว้ดูประกอบได้</p>
+        <p className="mt-2 text-xs text-muted">อ่านข้อมูลจาก PDF/รูปด้วย AI: ปิดอยู่ (Admin เปิดได้ที่ ตั้งค่า › AI อ่านเอกสาร) — ตอนนี้เก็บไฟล์ไว้ดูประกอบได้</p>
       )}
       {doc.file_kind === "json" && !isArchived && (
         <p className="mt-2 text-xs text-muted">นำเข้า JSON จะเปิดใช้เมื่อได้ไฟล์ตัวอย่างจาก Quotation Builder — ตอนนี้เก็บไฟล์ไว้ก่อน</p>

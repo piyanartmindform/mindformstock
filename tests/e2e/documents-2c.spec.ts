@@ -385,14 +385,14 @@ test("AI OFF: app = mock but database = off -> no read button, API 403, nothing 
     await page.goto(`/projects/${pid}?tab=documents`);
     const item = docItem(page, "supplier-quote-3pages.pdf");
     await expect(item.getByRole("link", { name: "อ่านข้อมูลเพื่อนำเข้า" })).toHaveCount(0);
-    await expect(item.getByText("ยังไม่เปิดใช้ (รออนุมัติ)")).toBeVisible();
+    await expect(item.getByText("ด้วย AI: ปิดอยู่", { exact: false })).toBeVisible();
     await page.goto(`/projects/${pid}/documents/${doc.id}/import`);
     await expect(page).toHaveURL(new RegExp(`/projects/${pid}\\?tab=documents$`));
 
     // the app's own route (signed-in admin, app in mock mode) is refused by the database switch
     const res = await page.request.post("/api/documents/extract", { data: { document_id: doc.id, request_id: crypto.randomUUID() } });
     expect(res.status()).toBe(403);
-    expect((await res.json()).error).toContain("ปิดการอ่านเอกสารอัตโนมัติ");
+    expect((await res.json()).error).toContain("การอ่านเอกสารด้วย AI ปิดอยู่");
 
     // calling the database directly as the admin: refused too
     const admin = await signIn(ADMIN);

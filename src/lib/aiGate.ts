@@ -1,13 +1,15 @@
 // Server-side gate for "read a PDF/photo". Reading is on only when BOTH agree:
-//  - the app: MF_AI_MODE=mock and not Vercel Production (aiMode), and
-//  - the database: runtime_settings_mf marks it as a TEST database in mock mode (get_ai_extract_mode).
-// Production's database is 'production' + 'off' and no API role can change that, so even a misconfigured
-// deployment (e.g. a Preview pointing at Production with MF_AI_MODE=mock) can't store a reader result there.
+//  - the app: MF_AI_MODE lists the reader ("mock" never in Production; "live" only with OPENAI_API_KEY), and
+//  - the database: runtime_settings_mf picks that reader (get_ai_extract_mode). An admin turns 'live' on or off in
+//    Settings; 'mock' exists only in a test database.
+// So a deployment without the key can't read for real even if the switch is on, and a deployment with the key reads
+// nothing until an admin turns the switch on. The database also refuses reservations/results by itself.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { aiMode, type AiMode } from "./aiExtract";
+import { allowedAiModes, type AiMode } from "./aiExtract";
 
 export async function aiReadMode(supabase: SupabaseClient): Promise<AiMode> {
-  if (aiMode() === "off") return "off";
+  const allowed = allowedAiModes();
+  if (allowed.length === 0) return "off";
   const { data, error } = await supabase.rpc("get_ai_extract_mode");
-  return !error && data === "mock" ? "mock" : "off";
+  return !error && allowed.includes(data) ? (data as AiMode) : "off";
 }

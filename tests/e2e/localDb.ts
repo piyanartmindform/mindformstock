@@ -96,9 +96,9 @@ export function assertLocalTestDb(): void {
 }
 
 /** Run fn with the AI reading switch at `mode`, then put back whatever it was. */
-export async function withAiMode(mode: "off" | "mock", fn: () => Promise<void>) {
+export async function withAiMode(mode: "off" | "mock" | "live", fn: () => Promise<void>) {
   const before = localRead("select ai_extract_mode from public.runtime_settings_mf");
-  if (before !== "off" && before !== "mock") throw new Error(`localDb: unexpected AI mode ${before}`);
+  if (before !== "off" && before !== "mock" && before !== "live") throw new Error(`localDb: unexpected AI mode ${before}`);
   localChange(`update public.runtime_settings_mf set ai_extract_mode = '${mode}', updated_at = now()`);
   try {
     await fn();

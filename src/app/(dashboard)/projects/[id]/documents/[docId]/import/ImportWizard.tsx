@@ -13,7 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { friendlyDbError } from "@/lib/projects";
 import { DOCS_BUCKET, type DocKind } from "@/lib/documents";
-import { aiResultToRows, type AiResult } from "@/lib/aiExtract";
+import { aiDoubts, aiResultToRows, type AiResult } from "@/lib/aiExtract";
 import { CURRENCIES, formatMoney, isCurrency } from "@/lib/supplierQuotes";
 import { readSpreadsheet, SheetError, type Sheet } from "@/lib/sheet";
 import {
@@ -75,7 +75,8 @@ export function ImportWizard({
   projectId: string;
   doc: { id: string; fileName: string; kind: DocKind; path: string };
   purpose: ImportPurpose;
-  ai: { extractionId: string; model: string; result: AiResult } | null; // set for a PDF/photo reader result
+  // set for a PDF/photo reader result (costUsd: what that read cost; reused: copied from an earlier read of the same file)
+  ai: { extractionId: string; model: string; result: AiResult; costUsd?: number | null; reused?: boolean } | null;
   targets: ImportTarget[];
   supplierNames: string[];
   savedMappings: SavedMapping[]; // admin's saved layouts for this purpose: structure only, no labels or prices
@@ -375,6 +376,17 @@ export function ImportWizard({
     return "";
   }
 
+  // set this reader result aside so the document can be read again (the next read is paid again)
+  async function discardRead() {
+    if (!ai || saving) return;
+    if (!window.confirm("ทิ้งผลการอ่านนี้? การอ่านใหม่จะมีค่าใช้จ่ายอีกครั้ง")) return;
+    setSaving(true);
+    const { error: e } = await createClient().rpc("discard_ai_extraction", { p_extraction_id: ai.extractionId });
+    setSaving(false);
+    if (e) return setError(friendlyDbError(e));
+    router.refresh();
+  }
+
   async function submit() {
     if (saving || doneHref) return;
     const msg = validate();
@@ -514,7 +526,30 @@ export function ImportWizard({
               <span className="font-semibold">ข้อมูลจำลอง (Mock)</span> — ไม่ได้อ่านจากไฟล์จริง ยังไม่ได้เปิดใช้ AI ใช้ทดสอบขั้นตอนตรวจและนำเข้าเท่านั้น
             </p>
           )}
-          <p className="mt-2 text-xs text-muted">ตรวจทุกแถวกับเอกสารจริงก่อนบันทึก ผลการอ่านอาจผิดได้</p>
+          {!ai.result.mock && (
+            <p className="mt-1 text-xs text-muted" data-testid="ai-cost">
+              {ai.reused ? "ใช้ผลการอ่านเดิมของไฟล์เดียวกัน ไม่มีค่าใช้จ่ายเพิ่ม" : ai.costUsd != null ? `ค่าใช้จ่ายการอ่านครั้งนี้ $${ai.costUsd.toFixed(4)}` : ""}
+            </p>
+          )}
+          {(aiDoubts(ai.result).length > 0 || (!ai.result.mock && (ai.result.notes ?? []).length > 0)) && (
+            <div className="mt-3 rounded-[9px] border border-[#f1d9a6] bg-[#fff8e8] px-3 py-2 text-sm text-[#6b4a07]" data-testid="ai-doubts">
+              <p className="font-semibold">AI แจ้งว่าอ่านไม่ชัด — ตรวจกับต้นฉบับเป็นพิเศษ</p>
+              <ul className="mt-1 list-disc pl-5">
+                {aiDoubts(ai.result).map((d) => (
+                  <li key={d.rowNo}>แถว {d.rowNo}: {d.text}</li>
+                ))}
+                {!ai.result.mock && (ai.result.notes ?? []).map((n, i) => <li key={`n${i}`}>{n}</li>)}
+              </ul>
+            </div>
+          )}
+          <p className="mt-2 text-xs text-muted">ตรวจทุกแถวกับเอกสารจริงก่อนบันทึก ผลการอ่านอาจผิดได้ AI ไม่คำนวณหรือเติมตัวเลขเอง ช่องที่อ่านไม่ได้จะว่างไว้</p>
+          {!ai.result.mock && (
+            <div className="mt-2 flex justify-end">
+              <button type="button" onClick={discardRead} disabled={saving} className={btnSecondary} data-testid="ai-discard">
+                ทิ้งผลนี้ แล้วอ่านใหม่
+              </button>
+            </div>
+          )}
         </section>
       )}
 

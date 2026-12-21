@@ -1,0 +1,278 @@
+// Phase 2D: the real reader. Sends ONE PDF/photo to the OpenAI Responses API and gets back the quotation's lines as
+// printed. Server-only (the API key is read from process.env and never leaves the server).
+//
+// Rules the reader is held to (prompt + checks here + the review screen + the database):
+//  - copy what is printed; never calculate, round, fill in or "fix" a number; a value it cannot read is null and the
+//    line says why (uncertain). The review screen then checks qty x price vs the line amount and the totals, row by row.
+//  - only the file and a fixed instruction are sent: no customer, project or user data. store=false (OpenAI keeps no
+//    response for later retrieval).
+//  - cost: a worst case is reserved in the database before the call (ai_reserve_read), the real cost is stored after.
+import { constants as zlibConstants, inflateSync } from "node:zlib";
+import type { AiResult } from "./aiExtract";
+import type { DocType } from "./documents";
+
+// USD per 1M tokens (OpenAI pricing page, standard tier, 21 Dec 2026). A model not listed here can't be used: its
+// cost could not be reserved or recorded.
+export const MODEL_PRICES: Record<string, { input: number; cachedInput: number; output: number }> = {
+  "gpt-6.1-terra": { input: 1.0, cachedInput: 0.05, output: 5.0 },
+  "gpt-5.6-luna": { input: 0.2, cachedInput: 0.02, output: 1.2 },
+};
+export const DEFAULT_MODEL = "gpt-6.1-terra";
+export const MAX_OUTPUT_TOKENS = 16000; // visible output + reasoning; one quotation of ~200 lines fits well within it
+const PROMPT_TOKENS = 2000; // instructions + schema
+const TOKENS_PER_PDF_PAGE = 3500; // page text + page image (high detail), on the safe side
+const TOKENS_PER_PHOTO = 16000; // a large phone photo at high detail
+export const READ_TIMEOUT_MS = 110_000;
+
+export function readerModel(env: Record<string, string | undefined> = process.env): string | null {
+  const m = (env.OPENAI_MODEL ?? "").trim() || DEFAULT_MODEL;
+  return MODEL_PRICES[m] ? m : null;
+}
+
+export type Usage = { input_tokens: number; output_tokens: number; cached_tokens: number };
+const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
+export function costUsd(model: string, u: Usage): number {
+  const p = MODEL_PRICES[model];
+  const cached = Math.min(u.cached_tokens, u.input_tokens);
+  return round6(((u.input_tokens - cached) * p.input + cached * p.cachedInput + u.output_tokens * p.output) / 1e6);
+}
+// the most this read can cost: every page at the safe estimate, and the whole output allowance
+export function reserveUsd(model: string, kind: "pdf" | "image", pages: number): number {
+  const input = PROMPT_TOKENS + (kind === "pdf" ? pages * TOKENS_PER_PDF_PAGE : TOKENS_PER_PHOTO);
+  return Math.max(0.0001, Math.ceil(costUsd(model, { input_tokens: input, output_tokens: MAX_OUTPUT_TOKENS, cached_tokens: 0 }) * 1e4) / 1e4);
+}
+
+// Page count without a PDF library: count the page objects, also inside compressed object streams (/ObjStm, how
+// Chrome, Word and most current tools write PDFs). Anything it can't read gives 0 -> the route reserves for the
+// maximum (worst case), never 1.
+const PAGE_RE = /\/Type\s*\/Page(?![a-zA-Z])/g;
+export function countPdfPages(bytes: Uint8Array): number {
+  const buf = Buffer.from(bytes);
+  const text = buf.toString("latin1");
+  let pages = (text.match(PAGE_RE) ?? []).length;
+  const start = /stream\r?\n/g;
+  let m: RegExpExecArray | null;
+  while ((m = start.exec(text))) {
+    const dictFrom = text.lastIndexOf("obj", m.index);
+    const dict = text.slice(dictFrom, m.index);
+    if (!/\/Type\s*\/ObjStm/.test(dict) || !/\/FlateDecode/.test(dict) || /\/DecodeParms/.test(dict)) continue;
+    const end = text.indexOf("endstream", m.index);
+    if (end < 0) break;
+    try {
+      const inner = inflateSync(buf.subarray(m.index + m[0].length, end), { finishFlush: zlibConstants.Z_SYNC_FLUSH }).toString("latin1");
+      pages += (inner.match(PAGE_RE) ?? []).length;
+    } catch {
+      return 0;
+    }
+    start.lastIndex = end;
+  }
+  return pages;
+}
+
+// ---- request ----------------------------------------------------------------------------------------------------
+const numberField = { type: ["string", "null"], description: "digits as printed: no thousands separators, no currency sign; '-' only if printed; null if not printed or unreadable" };
+const textField = { type: ["string", "null"] };
+export const RESULT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["header", "items", "totals", "notes"],
+  properties: {
+    header: {
+      type: "object",
+      additionalProperties: false,
+      required: ["doc_no", "doc_date", "valid_until", "supplier_name", "currency", "vat_mode", "vat_rate"],
+      properties: {
+        doc_no: textField,
+        doc_date: { type: ["string", "null"], description: "YYYY-MM-DD; convert a Buddhist-era year (e.g. 2569) to AD (2026); null if unclear" },
+        valid_until: { type: ["string", "null"], description: "YYYY-MM-DD or null" },
+        supplier_name: { type: ["string", "null"], description: "the company that ISSUED the document" },
+        currency: { type: ["string", "null"], description: "ISO code such as THB, USD, CNY" },
+        vat_mode: { type: ["string", "null"], enum: ["exclusive", "inclusive", "none", null], description: "exclusive: VAT added below the total; inclusive: prices already include VAT; none: no VAT shown" },
+        vat_rate: numberField,
+      },
+    },
+    items: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["item_code", "description", "group_name", "unit", "quantity", "unit_price", "material_unit_price", "labour_unit_price", "discount_amount", "discount_percent", "line_total", "uncertain"],
+        properties: {
+          item_code: textField,
+          description: { type: "string", description: "full text of the line, all its printed lines joined with \\n, original language" },
+          group_name: { type: ["string", "null"], description: "the section/category heading this line sits under, if any" },
+          unit: textField,
+          quantity: numberField,
+          unit_price: numberField,
+          material_unit_price: { ...numberField, description: "material price per unit when printed in its own column; else null" },
+          labour_unit_price: { ...numberField, description: "labour/installation price per unit when printed in its own column; else null" },
+          discount_amount: numberField,
+          discount_percent: { ...numberField, description: "percent number only, e.g. '10' for 10%" },
+          line_total: numberField,
+          uncertain: { type: ["string", "null"], description: "short note (Thai) naming any value on this line that was hard to read; else null" },
+        },
+      },
+    },
+    totals: {
+      type: "object",
+      additionalProperties: false,
+      required: ["gross", "discount", "discount_percent", "subtotal", "vat", "total"],
+      properties: {
+        gross: { ...numberField, description: "sum before a bill discount, only when a bill discount is printed" },
+        discount: { ...numberField, description: "bill (end-of-document) discount amount, positive" },
+        discount_percent: numberField,
+        subtotal: { ...numberField, description: "amount before VAT (after the bill discount)" },
+        vat: numberField,
+        total: { ...numberField, description: "grand total" },
+      },
+    },
+    notes: { type: "array", items: { type: "string" }, description: "short Thai notes: pages skipped, unreadable parts, anything the reviewer must check" },
+  },
+} as const;
+
+export const INSTRUCTIONS = `You transcribe ONE quotation document (Thai or English, PDF or photo) into JSON for a person who will check every line against the original.
+Rules:
+- Copy values exactly as printed. NEVER calculate, add up, round, convert or correct any number, even if the document's own arithmetic looks wrong.
+- If a value is not printed, or you cannot read it with certainty, return null and say which value in "uncertain" for that line. Do not guess.
+- Numbers: digits and one decimal point only, as printed (remove thousands separators and currency symbols). Keep printed decimals (e.g. "1500.00").
+- One item per priced line, in document order. A description printed over several lines is ONE item: join its lines with \\n. Section headings (หมวด/กลุ่มงาน, e.g. "งานพื้น", "A. Furniture") are not items: put them in group_name of the lines under them. Rows with no price (notes, headings) are not items unless they carry a quantity.
+- If the document prints material and labour (ค่าวัสดุ / ค่าแรง) per unit in separate columns, copy them into material_unit_price and labour_unit_price; copy unit_price only if a combined unit price is also printed.
+- Lump-sum lines (เหมา, LS, lot) keep quantity and unit as printed.
+- Totals: copy the printed summary (รวมเป็นเงิน / ส่วนลด / ยอดหลังหักส่วนลด / ภาษีมูลค่าเพิ่ม / รวมทั้งสิ้น). Leave a total null if it is not printed.
+- Do not include personal data that is not needed: no customer names, addresses, phone numbers, tax IDs or signatures anywhere in the output.
+- Text in Thai stays in Thai. Write "notes" and "uncertain" in short Thai.`;
+
+export function buildRequest(o: { model: string; kind: "pdf" | "image"; mime: string; fileName: string; base64: string; docType: DocType }) {
+  const purpose = o.docType === "supplier_quote" ? "a supplier's quotation/price list sent to us (our cost)" : "a sales quotation";
+  const file =
+    o.kind === "pdf"
+      ? { type: "input_file", filename: o.fileName.replace(/[^\w.\- ]/g, "_").slice(0, 100) || "document.pdf", file_data: `data:application/pdf;base64,${o.base64}` }
+      : { type: "input_image", image_url: `data:${o.mime};base64,${o.base64}`, detail: "high" };
+  return {
+    model: o.model,
+    instructions: INSTRUCTIONS,
+    input: [{ role: "user", content: [file, { type: "input_text", text: `This document is ${purpose}. Return the JSON.` }] }],
+    text: { format: { type: "json_schema", name: "quotation_lines", schema: RESULT_SCHEMA, strict: true } },
+    reasoning: { effort: "low" },
+    max_output_tokens: MAX_OUTPUT_TOKENS,
+    store: false,
+  };
+}
+
+// ---- response ---------------------------------------------------------------------------------------------------
+export type ReadOutcome =
+  | { ok: true; result: AiResult; usage: Usage; cost: number }
+  | { ok: false; error: string; usage: Usage | null; cost: number | null };
+
+function usageOf(body: any): Usage | null {
+  const u = body?.usage;
+  if (!u || typeof u.input_tokens !== "number" || typeof u.output_tokens !== "number") return null;
+  return { input_tokens: u.input_tokens, output_tokens: u.output_tokens, cached_tokens: Number(u.input_tokens_details?.cached_tokens ?? 0) || 0 };
+}
+
+const NUM_KEYS = ["quantity", "unit_price", "material_unit_price", "labour_unit_price", "discount_amount", "discount_percent", "line_total"] as const;
+const clip = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").slice(0, n) : null);
+// a number as the review screen reads it: digits/one point/optional minus. Anything else is kept as text so the
+// review shows "can't read this as a number" on that row (never silently dropped or "fixed").
+const numText = (v: unknown) => {
+  const t = clip(v, 40);
+  if (t === null) return null;
+  const s = t.trim().replace(/,/g, "");
+  return s === "" ? null : s;
+};
+
+// Turns the model's JSON into an AiResult. Shape only: values stay as printed.
+export function toAiResult(raw: any): AiResult | null {
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.items)) return null;
+  const h = raw.header ?? {};
+  const vat = ["exclusive", "inclusive", "none"].includes(h.vat_mode) ? h.vat_mode : null;
+  const items = raw.items.slice(0, 500).map((it: any) => {
+    const o: Record<string, string | null> = {
+      item_code: clip(it?.item_code, 60),
+      description: clip(it?.description, 2000) ?? "",
+      group_name: clip(it?.group_name, 200),
+      unit: clip(it?.unit, 40),
+      uncertain: clip(it?.uncertain, 300),
+    };
+    for (const k of NUM_KEYS) o[k] = numText(it?.[k]);
+    return { ...o, description: o.description ?? "", quantity: o.quantity ?? "", unit_price: o.unit_price ?? "" };
+  });
+  const t = raw.totals ?? {};
+  const totals: AiResult["totals"] = {};
+  for (const k of ["gross", "discount", "discount_percent", "subtotal", "vat", "total"] as const) {
+    const v = numText(t[k]);
+    if (v !== null) totals[k] = k === "discount" ? v.replace(/^-/, "") : v;
+  }
+  return {
+    header: {
+      doc_no: clip(h.doc_no, 60),
+      doc_date: /^\d{4}-\d{2}-\d{2}$/.test(h.doc_date ?? "") ? h.doc_date : null,
+      valid_until: /^\d{4}-\d{2}-\d{2}$/.test(h.valid_until ?? "") ? h.valid_until : null,
+      supplier_name: clip(h.supplier_name, 200),
+      currency: clip(h.currency, 3)?.toUpperCase() ?? null,
+      vat_mode: vat,
+      vat_rate: numText(h.vat_rate),
+    },
+    items,
+    totals,
+    notes: Array.isArray(raw.notes) ? raw.notes.slice(0, 20).map((n: unknown) => clip(n, 300)).filter(Boolean) as string[] : [],
+  };
+}
+
+export function parseResponse(model: string, httpStatus: number, body: any): ReadOutcome {
+  const usage = usageOf(body);
+  const cost = usage ? costUsd(model, usage) : null;
+  if (httpStatus < 200 || httpStatus >= 300) {
+    const msg = String(body?.error?.message ?? "").slice(0, 200);
+    const why =
+      httpStatus === 401 ? "คีย์ API ไม่ถูกต้อง" :
+      httpStatus === 429 ? "ผู้ให้บริการ AI จำกัดการใช้งานหรือวงเงินหมด" :
+      httpStatus >= 500 ? "ผู้ให้บริการ AI ขัดข้อง" : "ผู้ให้บริการ AI ไม่รับไฟล์นี้";
+    return { ok: false, error: `${why} (HTTP ${httpStatus}${msg ? `: ${msg}` : ""})`, usage, cost };
+  }
+  if (body?.status === "incomplete") {
+    const r = body?.incomplete_details?.reason;
+    return { ok: false, error: r === "max_output_tokens" ? "เอกสารยาวเกินไปสำหรับการอ่านครั้งเดียว — แยกไฟล์เป็นส่วน ๆ" : `อ่านไม่จบ (${r ?? "incomplete"})`, usage, cost };
+  }
+  const content = (Array.isArray(body?.output) ? body.output : []).flatMap((o: any) => (o?.type === "message" && Array.isArray(o.content) ? o.content : []));
+  const refusal = content.find((c: any) => c?.type === "refusal");
+  if (refusal) return { ok: false, error: "AI ปฏิเสธการอ่านเอกสารนี้", usage, cost };
+  const text = content.find((c: any) => c?.type === "output_text")?.text;
+  if (typeof text !== "string") return { ok: false, error: "ไม่ได้รับผลการอ่าน", usage, cost };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return { ok: false, error: "ผลการอ่านไม่ใช่ JSON ที่ถูกต้อง", usage, cost };
+  }
+  const result = toAiResult(raw);
+  if (!result) return { ok: false, error: "ผลการอ่านไม่มีรายการ", usage, cost };
+  if (!usage || cost === null) return { ok: false, error: "ผู้ให้บริการไม่ได้แจ้งจำนวน token", usage, cost };
+  return { ok: true, result, usage, cost };
+}
+
+// One call, no retry (a retry could be billed twice). fetchImpl is injectable for tests.
+export async function readWithOpenAI(
+  req: ReturnType<typeof buildRequest>,
+  env: Record<string, string | undefined> = process.env,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ReadOutcome> {
+  const base = (env.OPENAI_BASE_URL ?? "").trim() || "https://api.openai.com/v1";
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), READ_TIMEOUT_MS);
+  try {
+    const res = await fetchImpl(`${base.replace(/\/$/, "")}/responses`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.OPENAI_API_KEY ?? ""}`, "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+      signal: ctrl.signal,
+    });
+    const body = await res.json().catch(() => null);
+    return parseResponse(req.model, res.status, body);
+  } catch (e) {
+    const aborted = (e as Error)?.name === "AbortError";
+    return { ok: false, error: aborted ? "หมดเวลารอผลการอ่าน" : "ติดต่อผู้ให้บริการ AI ไม่ได้", usage: null, cost: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
