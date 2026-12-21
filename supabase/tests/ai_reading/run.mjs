@@ -204,6 +204,17 @@ await finish(db, r3.extraction_id, { error: "AI ปฏิเสธการอ�
 record("E2 a failed read with usage keeps its real cost", num((await row(db, r3.extraction_id)).est_cost_usd) === 0.0006);
 const r3b = await reserve(db, DOC1, { request: (await q(db, "select request_id from document_extractions_mf where id = $1", [r3.extraction_id]))[0].request_id });
 record("E3 the failed request id answers 'failed' with its message (the app shows it, no new charge)", r3b.status === "failed" && /ปฏิเสธ/.test(r3b.error));
+// review round 1 (Codex): spend = real cost
+const r3c = await reserve(db, DOC1);
+await finish(db, r3c.extraction_id, { error: "ผู้ให้บริการ AI จำกัดการใช้งานหรือวงเงินหมด (HTTP 429)", in: null, out: null, cost: 0 });
+record("E4 the provider answered with an error (not billed): cost 0, not the reserve", num((await row(db, r3c.extraction_id)).est_cost_usd) === 0);
+const r3d = await reserve(db, DOC1);
+await finish(db, r3d.extraction_id, { in: 2604, out: 378, cost: 0.000974 });
+record("C1 a real cost below a tenth of a cent is stored exactly (6 decimals)", num((await row(db, r3d.extraction_id)).est_cost_usd) === 0.000974);
+await q(db, "select discard_ai_extraction($1)", [r3d.extraction_id]);
+st = await status(db);
+record("ST2 status separates the part of the spend that is only a reserve (no answer: timeout) from known costs",
+  num(st.month_held_usd) === 0.12 && Math.abs(num(st.month_spent_usd) - (0.024 + 0.12 + 0.0006 + 0 + 0.000974)) < 1e-9, JSON.stringify(st));
 
 // --- stale running read ---
 const r4 = await reserve(db, DOC2);
@@ -299,7 +310,9 @@ const defsAfter = await defs(), shapeAfter = await shape();
 record("RB2 rollback restores the 2C functions exactly, drops the new columns/table/functions",
   defsAfter === defsBefore && JSON.stringify(shapeAfter) === JSON.stringify(shapeBefore) &&
   (await q(db2, "select count(*) n from pg_proc where proname in ('ai_reserve_read','ai_finish_read','set_ai_extract_mode')"))[0].n == 0 &&
-  (await q(db2, "select count(*) n from pg_class where relname = 'ai_setting_events_mf'"))[0].n == 0,
+  (await q(db2, "select count(*) n from pg_class where relname = 'ai_setting_events_mf'"))[0].n == 0 &&
+  (await q(db2, "select numeric_precision p, numeric_scale s from information_schema.columns where table_name = 'document_extractions_mf' and column_name = 'est_cost_usd'"))
+    .map((c) => `${c.p},${c.s}`).join() === "10,4",
   `same defs ${defsAfter === defsBefore}; ${JSON.stringify([shapeBefore, shapeAfter])}`);
 await db2.exec(MIGRATION);
 record("RB3 migration applies again after rollback", (await q(db2, "select mf_ai_extract_mode() m"))[0].m === "off");

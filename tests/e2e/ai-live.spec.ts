@@ -29,22 +29,30 @@ async function freshProject(name: string): Promise<string> {
 // Each run uploads its own copy (a comment after %%EOF makes the bytes, and so the file hash, unique): a file read
 // in an earlier run would otherwise be reused at no cost instead of being read.
 const RUN = Date.now();
-const pdfCopy = (file: string) => Buffer.concat([readFileSync(`${FIX}/${file}`), Buffer.from(`\n%e2e-run-${RUN}\n`)]);
-async function upload(page: Page, file: string) {
-  await page.locator("#doc-file").setInputFiles({ name: file, mimeType: "application/pdf", buffer: pdfCopy(file) });
+// (tag: another copy within the same run, when a test must not reuse what another test read)
+const pdfCopy = (file: string, tag = "") => Buffer.concat([readFileSync(`${FIX}/${file}`), Buffer.from(`\n%e2e-run-${RUN}${tag}\n`)]);
+async function upload(page: Page, file: string, tag = "") {
+  await page.locator("#doc-file").setInputFiles({ name: file, mimeType: "application/pdf", buffer: pdfCopy(file, tag) });
   await expect(page.getByText("กำลังอัปโหลด…")).toHaveCount(0, { timeout: 20_000 });
 }
 const docItem = (page: Page, name: string) => page.locator(`li[data-doc="${name}"]`);
+const readButton = (page: Page) => page.getByRole("button", { name: "ส่งไฟล์อ่านด้วย AI" });
+// the admin must confirm that the whole file goes to OpenAI before each read
+async function confirmAndRead(page: Page) {
+  await page.getByLabel(/เข้าใจแล้วว่าไฟล์ทั้งไฟล์/).check();
+  await readButton(page).click();
+}
+const live = (o: Record<string, unknown>) => ({ ...o, confirm_send_file: true });
 
 // invented quotation (same figures as tests/aiOpenAI.test.mjs): material/labour split, % line discount, bill
 // discount 5%, VAT 7% -> 34,561.00. One line marked unclear by the "reader".
 const item = (o: Record<string, string | null>) => ({ item_code: null, group_name: null, unit: null, quantity: null, unit_price: null, material_unit_price: null, labour_unit_price: null, discount_amount: null, discount_percent: null, line_total: null, uncertain: null, ...o });
-const result = (docNo: string) => ({
+const result = (docNo: string, transport = "1500.00") => ({
   header: { doc_no: docNo, doc_date: "2026-12-01", valid_until: null, supplier_name: null, currency: "THB", vat_mode: "exclusive", vat_rate: "7" },
   items: [
     item({ group_name: "งานฝ้า", description: "ฝ้าเพดานยิปซัม 9 มม.\nโครงซีลาย", unit: "ตร.ม.", quantity: "20", material_unit_price: "350.00", labour_unit_price: "150.00", line_total: "10000.00" }),
     item({ group_name: "งานผนัง", description: "ผนังกั้นห้อง", unit: "ชุด", quantity: "2", unit_price: "12500.00", discount_percent: "10", line_total: "22500.00", uncertain: "ส่วนลดพิมพ์จาง ตรวจอีกครั้ง" }),
-    item({ group_name: "อื่น ๆ", description: "ค่าขนส่ง (เหมา)", unit: "งาน", quantity: "1", unit_price: "1500.00", line_total: "1500.00" }),
+    item({ group_name: "อื่น ๆ", description: "ค่าขนส่ง (เหมา)", unit: "งาน", quantity: "1", unit_price: transport, line_total: "1500.00" }),
   ],
   totals: { gross: "34000.00", discount: "1700.00", discount_percent: "5", subtotal: "32300.00", vat: "2261.00", total: "34561.00" },
   notes: ["หน้า 3 เป็นเงื่อนไขการชำระเงิน ไม่มีรายการ"],
@@ -60,7 +68,7 @@ test.afterAll(async () => {
   if (localRead("select environment from public.runtime_settings_mf") === "test") localChange("update public.runtime_settings_mf set ai_extract_mode = 'mock', updated_at = now()");
 });
 
-test("admin: switch AI on -> read a PDF with the real reader (fake OpenAI) -> review -> sales draft with material/labour", async ({ page }) => {
+test("admin: switch AI on -> confirm sending -> read (fake OpenAI) -> correct a line -> sales draft with material/labour", async ({ page }) => {
   test.skip(test.info().project.name !== "desktop", "writes data: desktop run only");
   assertLocalTestDb();
   test.setTimeout(180_000);
@@ -86,11 +94,24 @@ test("admin: switch AI on -> read a PDF with the real reader (fake OpenAI) -> re
   await docItem(page, "supplier-quote-3pages.pdf").getByRole("link", { name: "อ่านข้อมูลเพื่อนำเข้า" }).click();
   const info = page.getByTestId("ai-live-info");
   await expect(info).toContainText("OpenAI · gpt-6.1-terra");
-  await expect(info).toContainText("ไม่ส่งข้อมูลลูกค้าหรือโปรเจกต์");
+  // review round 1: say plainly that the whole file, customer details included, is sent
+  await expect(page.getByTestId("ai-send-notice")).toContainText("ไฟล์ทั้งไฟล์จะถูกส่งไปยังผู้ให้บริการภายนอก");
+  await expect(page.getByTestId("ai-send-notice")).toContainText("ชื่อลูกค้า ที่อยู่ เบอร์โทร เลขผู้เสียภาษี");
+  await expect(info).not.toContainText("ไม่ส่งข้อมูลลูกค้า");
+  await expect(page.getByTestId("ai-pages")).toHaveText("3 หน้า");
+  await expect(page.getByTestId("ai-reserve")).toHaveText("$0.1000"); // 3 pages: (2,000 + 3 x 6,000) input + 16,000 output
+  await expect(page.getByTestId("ai-typical")).toContainText("$0.0138–$0.0408");
   await expect(page.getByTestId("ai-budget-left")).toContainText("/ $5.00");
-  fake.queue.push(okReply(result(`QT-AI-${stamp}`)));
+  await expect(readButton(page)).toBeDisabled();
+  // without the confirmation the server refuses too, and nothing is sent
+  const [docA] = await rest<any[]>(`project_documents_mf?project_id=eq.${pid}&select=id`);
+  const noConfirm = await page.request.post("/api/documents/extract", { data: { document_id: docA.id, request_id: crypto.randomUUID() } });
+  expect(noConfirm.status()).toBe(400);
+  expect((await noConfirm.json()).error).toContain("ต้องยืนยัน");
+  // the reader misreads one price (1,300 for a printed 1,500): the admin corrects it in the review
+  fake.queue.push(okReply(result(`QT-AI-${stamp}`, "1300.00")));
   const sent = fake.requests.length;
-  await page.getByRole("button", { name: "อ่านด้วย AI" }).click();
+  await confirmAndRead(page);
   await expect(page.getByTestId("ai-result")).toContainText("ตัวอ่าน: gpt-6.1-terra", { timeout: 30_000 });
   expect(fake.requests.length).toBe(sent + 1);
 
@@ -112,6 +133,17 @@ test("admin: switch AI on -> read a PDF with the real reader (fake OpenAI) -> re
   await expect(page.getByTestId("ai-doubts")).toContainText("แถว 3: ส่วนลดพิมพ์จาง ตรวจอีกครั้ง");
   await expect(page.getByTestId("ai-doubts")).toContainText("หน้า 3 เป็นเงื่อนไขการชำระเงิน");
   await expect(page.getByTestId("import-summary")).toContainText("นำเข้า 3 รายการ");
+  // the misread line: amount differs, so the totals do not match yet
+  await expect(page.locator('li[data-row="4"]')).toContainText("1,300.00");
+  await expect(page.locator('[data-check="total"]')).not.toContainText("✓ ตรงกัน");
+  await page.getByTestId("edit-row-4").click();
+  const editor = page.getByTestId("row-editor-4");
+  await editor.getByLabel("ราคาต่อหน่วย").fill("1500.00");
+  await expect(editor).toContainText("อ่านได้: 1300.00");
+  await page.getByTestId("edit-row-4").click(); // done
+  await expect(page.getByTestId("edited-4")).toBeVisible();
+  await expect(page.locator('li[data-row="4"]')).toContainText("1,500.00");
+  // recomputed at once: every total now matches the document
   for (const k of ["subtotal", "vat", "total"]) await expect(page.locator(`[data-check="${k}"]`)).toContainText("✓ ตรงกัน");
   await expect(page.getByLabel("เลขที่เอกสาร *")).toHaveValue(`QT-AI-${stamp}`);
   await page.getByLabel("ชื่อชุดใบเสนอราคา *").fill("งานจาก AI");
@@ -127,8 +159,12 @@ test("admin: switch AI on -> read a PDF with the real reader (fake OpenAI) -> re
     [1500, null, null, 0, 1500],
   ]);
   expect(lines[0].description).toBe("ฝ้าเพดานยิปซัม 9 มม.\nโครงซีลาย");
-  const [x] = await rest<any[]>(`document_extractions_mf?quotation_id=eq.${qid}&select=method,status,model,input_tokens,output_tokens,est_cost_usd,source`);
+  const [x] = await rest<any[]>(`document_extractions_mf?quotation_id=eq.${qid}&select=method,status,model,input_tokens,output_tokens,est_cost_usd,source,warnings,result`);
   expect([x.method, x.status, x.model, x.input_tokens, x.output_tokens, Number(x.est_cost_usd), x.source.pages]).toEqual(["ai", "applied", "gpt-6.1-terra", 9000, 3000, 0.024, 3]);
+  // the edit is on record, and the reader's own answer is kept unchanged next to it
+  expect(x.source.review.rows_edited).toBe(1);
+  expect(x.warnings).toContain("แถว 4: แก้จากผลอ่าน AI — ราคาต่อหน่วย 1300.00 → 1500.00");
+  expect(x.result.items[2].unit_price).toBe("1300.00");
 
   // the same file uploaded to another project: earlier result reused, no second call, no cost
   const pid2 = await freshProject(`งานไฟล์ซ้ำ E2E ${stamp}`);
@@ -136,29 +172,30 @@ test("admin: switch AI on -> read a PDF with the real reader (fake OpenAI) -> re
   await upload(page, "supplier-quote-3pages.pdf");
   await docItem(page, "supplier-quote-3pages.pdf").getByRole("link", { name: "อ่านข้อมูลเพื่อนำเข้า" }).click();
   const callsBefore = fake.requests.length;
-  await page.getByRole("button", { name: "อ่านด้วย AI" }).click();
+  await confirmAndRead(page);
   await expect(page.getByTestId("ai-cost")).toContainText("ใช้ผลการอ่านเดิมของไฟล์เดียวกัน ไม่มีค่าใช้จ่ายเพิ่ม");
   expect(fake.requests.length).toBe(callsBefore);
 
   // discard -> read again = a new paid call; a provider error is shown and the read is recorded as failed
   page.once("dialog", (d) => d.accept());
   await page.getByTestId("ai-discard").click();
-  await expect(page.getByRole("button", { name: "อ่านด้วย AI" })).toBeVisible();
+  await expect(readButton(page)).toBeVisible();
   fake.queue.push({ status: 429, body: { error: { message: "Rate limit reached" } } });
-  await page.getByRole("button", { name: "อ่านด้วย AI" }).click();
+  await confirmAndRead(page);
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toContainText("วงเงินหมด", { timeout: 30_000 });
   expect(fake.requests.length).toBe(callsBefore + 1);
   const [doc2] = await rest<any[]>(`project_documents_mf?project_id=eq.${pid2}&select=id`);
   const reads = await rest<any[]>(`document_extractions_mf?document_id=eq.${doc2.id}&method=eq.ai&select=status,est_cost_usd,error&order=created_at`);
   expect(reads.map((r) => r.status)).toEqual(["discarded", "failed"]);
-  expect(Number(reads[1].est_cost_usd)).toBeGreaterThan(0); // no usage reported: the reserve stays counted
+  expect(Number(reads[1].est_cost_usd)).toBe(0); // the provider answered with an error: not billed, so no cost
   expect(reads[1].error).toContain("429");
 
-  // spend shown in Settings = what the database counted
+  // spend shown in Settings = what the database counted (the real costs only)
   const spentAfter = Number(localRead("select coalesce(sum(est_cost_usd), 0) from public.document_extractions_mf where method = 'ai' and model <> 'mock'"));
-  expect(spentAfter).toBeCloseTo(spentBefore + 0.024 + Number(reads[1].est_cost_usd), 4);
+  expect(spentAfter).toBeCloseTo(spentBefore + 0.024, 6);
   await page.goto("/settings/ai");
-  await expect(page.getByTestId("ai-spent")).toContainText(`$${spentAfter.toFixed(2)}`);
+  await expect(page.getByTestId("ai-spent")).toContainText(spentAfter < 1 ? `$${spentAfter.toFixed(4)}` : `$${spentAfter.toFixed(2)}`);
+  await expect(page.getByTestId("ai-cost-rules")).toContainText("OpenAI ตอบว่าผิดพลาด = ไม่มีค่าใช้จ่าย");
 
   // switch off (a test database goes back to its mock reader): the real reader is no longer offered
   page.once("dialog", (d) => d.accept());
@@ -167,11 +204,11 @@ test("admin: switch AI on -> read a PDF with the real reader (fake OpenAI) -> re
   await page.goto(`/projects/${pid2}/documents/${doc2.id}/import`);
   await expect(page.getByRole("button", { name: "อ่านข้อมูล (จำลอง)" })).toBeVisible();
   const r = await page.request.post("/api/documents/extract", { data: { document_id: doc2.id, request_id: crypto.randomUUID() } });
-  expect(fake.requests.length).toBe(callsBefore + 1); // mock mode: nothing sent to the provider
+  expect(fake.requests.length).toBe(callsBefore + 1); // mock mode: nothing sent to the provider (no confirmation needed)
   expect(r.ok()).toBe(true);
 });
 
-test("hidden page count -> reserved for the maximum; a read over the monthly budget is refused before anything is sent", async ({ page }) => {
+test("unknown PDF page count -> stopped before anything is reserved or sent; a read over the budget is refused first", async ({ page }) => {
   test.skip(test.info().project.name !== "desktop", "writes data: desktop run only");
   assertLocalTestDb();
   test.setTimeout(120_000);
@@ -180,28 +217,42 @@ test("hidden page count -> reserved for the maximum; a read over the monthly bud
   localChange("update public.runtime_settings_mf set ai_extract_mode = 'live', updated_at = now()");
   const spent = Number(localRead("select coalesce(sum(est_cost_usd), 0) from public.document_extractions_mf where method = 'ai' and model <> 'mock' and created_at >= date_trunc('month', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok'"));
   try {
-    // drawing.pdf keeps its pages in compressed streams: the app can't count them, so it reserves for 10 pages
+    // drawing.pdf: its page tree is empty, so its pages can't be counted -> never sent (review round 1)
     await page.goto(`/projects/${pid}?tab=documents`);
     await upload(page, "drawing.pdf");
-    const [doc] = await rest<any[]>(`project_documents_mf?project_id=eq.${pid}&select=id`);
+    const [drawing] = await rest<any[]>(`project_documents_mf?project_id=eq.${pid}&file_name=eq.drawing.pdf&select=id`);
+    await page.goto(`/projects/${pid}/documents/${drawing.id}/import`);
+    await expect(page.getByTestId("ai-pages")).toHaveText("ตรวจไม่ได้");
+    await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toContainText("ตรวจจำนวนหน้าของ PDF นี้ไม่ได้");
+    await expect(readButton(page)).toBeDisabled();
+    const calls = fake.requests.length;
+    const unknown = await page.request.post("/api/documents/extract", { data: live({ document_id: drawing.id, request_id: crypto.randomUUID() }) });
+    expect(unknown.status()).toBe(400);
+    expect((await unknown.json()).error).toContain("ตรวจจำนวนหน้าของ PDF นี้ไม่ได้");
+    expect(fake.requests.length).toBe(calls);
+    expect(await rest<any[]>(`document_extractions_mf?document_id=eq.${drawing.id}&select=id`)).toHaveLength(0);
+
+    // a 3-page file whose reserve ($0.10) does not fit what is left of the budget: refused on the page and by the database
+    await page.goto(`/projects/${pid}?tab=documents`);
+    await upload(page, "supplier-quote-3pages.pdf", "-budget");
+    const [doc] = await rest<any[]>(`project_documents_mf?project_id=eq.${pid}&file_name=eq.supplier-quote-3pages.pdf&select=id`);
     localChange(`update public.runtime_settings_mf set ai_monthly_budget_usd = ${(spent + 0.05).toFixed(4)}`);
     await page.goto(`/projects/${pid}/documents/${doc.id}/import`);
-    await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toContainText("งบ AI เดือนนี้เหลือไม่พอ");
-    await expect(page.getByRole("button", { name: "อ่านด้วย AI" })).toBeDisabled();
-    const calls = fake.requests.length;
-    const res = await page.request.post("/api/documents/extract", { data: { document_id: doc.id, request_id: crypto.randomUUID() } });
+    await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toContainText("งบ AI เดือนนี้เหลือไม่พอสำหรับไฟล์นี้");
+    await expect(readButton(page)).toBeDisabled();
+    const res = await page.request.post("/api/documents/extract", { data: live({ document_id: doc.id, request_id: crypto.randomUUID() }) });
     expect(res.status()).toBe(400);
     expect((await res.json()).error).toContain("งบ AI เดือนนี้ไม่พอ");
     expect(fake.requests.length).toBe(calls);
     expect(await rest<any[]>(`document_extractions_mf?document_id=eq.${doc.id}&select=id`)).toHaveLength(0);
 
-    // with budget again: the read goes through, reserved for 10 pages, then charged at the real usage
+    // with budget again: reserved for its 3 pages, then charged at the real usage (6 decimals)
     localChange("update public.runtime_settings_mf set ai_monthly_budget_usd = 5");
-    fake.queue.push(okReply(result(`QT-AI-B-${Date.now()}`), usage(30000, 4000)));
-    const ok = await page.request.post("/api/documents/extract", { data: { document_id: doc.id, request_id: crypto.randomUUID() } });
+    fake.queue.push(okReply(result(`QT-AI-B-${Date.now()}`), usage(2604, 367)));
+    const ok = await page.request.post("/api/documents/extract", { data: live({ document_id: doc.id, request_id: crypto.randomUUID() }) });
     expect(ok.ok()).toBe(true);
     const [x] = await rest<any[]>(`document_extractions_mf?document_id=eq.${doc.id}&select=status,est_cost_usd,source`);
-    expect([x.status, x.source.pages, Number(x.est_cost_usd)]).toEqual(["extracted", 10, 0.05]);
+    expect([x.status, x.source.pages, x.source.reserved_usd, Number(x.est_cost_usd)]).toEqual(["extracted", 3, 0.1, 0.004439]);
   } finally {
     localChange("update public.runtime_settings_mf set ai_monthly_budget_usd = 5, ai_extract_mode = 'mock', updated_at = now()");
   }

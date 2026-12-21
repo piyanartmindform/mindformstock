@@ -4,6 +4,7 @@ import { register } from "node:module";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
+import { readFileSync } from "node:fs";
 
 register("./helpers/alias-hooks.mjs", import.meta.url);
 const ai = await import("../src/lib/aiOpenAI.ts");
@@ -62,18 +63,52 @@ test("model: default gpt-6.1-terra; OPENAI_MODEL picks another priced model; an 
   assert.equal(ai.readerModel({ OPENAI_MODEL: "gpt-unknown" }), null);
 });
 
-test("PDF pages counted from page objects; hidden pages give 0 (the route then reserves the maximum)", () => {
-  const pdf = (n) => new TextEncoder().encode("%PDF-1.7\n" + "1 0 obj << /Type /Pages /Count 2 >>\n" + Array.from({ length: n }, () => "<< /Type /Page /Parent 1 0 R >>\n").join(""));
-  assert.equal(ai.countPdfPages(pdf(3)), 3);
-  assert.equal(ai.countPdfPages(pdf(0)), 0);
-  assert.equal(ai.countPdfPages(new TextEncoder().encode("%PDF-1.7 /Type/Page/Parent")), 1);
-  // pages inside a compressed object stream (Chrome/Word style) are counted too
-  const inner = deflateSync(Buffer.from("<< /Type /Page /Parent 2 0 R >> << /Type /Page /Parent 2 0 R >> << /Type /Pages /Count 2 >>"));
+test("PDF pages: the page tree's count, confirmed by the page objects, also in compressed object streams", () => {
+  const enc = (t) => new TextEncoder().encode(t);
+  const pdf = (count, leaves) => enc("%PDF-1.7\n1 0 obj << /Type /Pages /Kids [] /Count " + count + " >>\nendobj\n" + Array.from({ length: leaves }, () => "<< /Type /Page /Parent 1 0 R >>\n").join(""));
+  assert.equal(ai.countPdfPages(pdf(3, 3)), 3);
+  // an edited file keeps older page objects: more objects than the tree says -> the tree's count
+  assert.equal(ai.countPdfPages(pdf(2, 5)), 2);
+  // pages inside a compressed object stream (Chrome/Word/MuPDF style) are counted too
+  const inner = deflateSync(Buffer.from("<< /Type /Page /Parent 2 0 R >> << /Type /Page /Parent 2 0 R >> << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"));
   const objstm = Buffer.concat([Buffer.from("%PDF-1.7\n5 0 obj\n<< /Type /ObjStm /N 3 /First 10 /Filter /FlateDecode /Length " + inner.length + " >>\nstream\n"), inner, Buffer.from("\nendstream\nendobj\n")]);
   assert.equal(ai.countPdfPages(objstm), 2);
-  // a stream that can't be read gives 0 (the route then reserves for the maximum)
-  const broken = Buffer.concat([Buffer.from("%PDF-1.7\n5 0 obj\n<< /Type /ObjStm /Filter /FlateDecode >>\nstream\n"), Buffer.from("not zlib"), Buffer.from("\nendstream\n")]);
-  assert.equal(ai.countPdfPages(broken), 0);
+  // real files written by MuPDF (object streams) and by a plain writer
+  assert.equal(ai.countPdfPages(readFileSync("tests/fixtures/documents/objstm-2pages.pdf")), 2);
+  assert.equal(ai.countPdfPages(readFileSync("tests/fixtures/documents/supplier-quote-3pages.pdf")), 3);
+});
+
+test("PDF pages UNKNOWN (0, the file is then not sent): hidden, unreadable, missing or not a PDF", () => {
+  const enc = (t) => new TextEncoder().encode(t);
+  // the tree says 4 pages but only 2 page objects can be seen: the rest are somewhere this reader can't open
+  assert.equal(ai.countPdfPages(enc("%PDF-1.7\n<< /Type /Pages /Count 4 >>\n<< /Type /Page >>\n<< /Type /Page >>\n")), 0);
+  // page objects but no page tree count
+  assert.equal(ai.countPdfPages(enc("%PDF-1.7 /Type/Page/Parent")), 0);
+  // an empty page tree (tests/fixtures/documents/drawing.pdf)
+  assert.equal(ai.countPdfPages(readFileSync("tests/fixtures/documents/drawing.pdf")), 0);
+  // an object stream that can't be opened: broken data, a predictor (DecodeParms), another filter
+  const stream = (dict, data) => Buffer.concat([Buffer.from("%PDF-1.7\n1 0 obj << /Type /Pages /Count 1 >>\n<< /Type /Page >>\n5 0 obj\n" + dict + "\nstream\n"), data, Buffer.from("\nendstream\nendobj\n")]);
+  assert.equal(ai.countPdfPages(stream("<< /Type /ObjStm /Filter /FlateDecode >>", Buffer.from("not zlib"))), 0);
+  assert.equal(ai.countPdfPages(stream("<< /Type /ObjStm /Filter /FlateDecode /DecodeParms << /Predictor 12 >> >>", deflateSync(Buffer.from("x")))), 0);
+  assert.equal(ai.countPdfPages(stream("<< /Type /ObjStm /Filter /LZWDecode >>", Buffer.from("x"))), 0);
+  // a stream with no end, and something that is not a PDF at all
+  assert.equal(ai.countPdfPages(enc("%PDF-1.7\n<< /Type /Pages /Count 1 >>\n<< /Type /Page >>\n5 0 obj\n<< /Type /ObjStm >>\nstream\nabc")), 0);
+  assert.equal(ai.countPdfPages(readFileSync("tests/fixtures/documents/not-really.pdf")), 0);
+  // ordinary content streams (fonts, images, page text) are skipped, not a reason to stop
+  assert.equal(ai.countPdfPages(stream("<< /Length 3 /Filter /DCTDecode >>", Buffer.from("jpg"))), 1);
+});
+
+test("cost shown to the admin: usual range per page from measured reads, always below the reserve", () => {
+  for (const m of Object.keys(ai.MODEL_PRICES)) {
+    const t = ai.typicalUsdPerPage(m);
+    assert.ok(t.low > 0 && t.low < t.high, m);
+    assert.ok(t.high < ai.reserveUsd(m, "pdf", 1), m);
+  }
+  // the measured short-page reads (scripts/ai-eval, 21 Dec 2026) fall inside or under the range
+  assert.ok(ai.costUsd("gpt-6.1-terra", { input_tokens: 2604, output_tokens: 367, cached_tokens: 0 }) <= ai.typicalUsdPerPage("gpt-6.1-terra").low * 1.01);
+  // a dense 2-page read measured at USD 0.026 is inside 2 pages' range
+  const terra = ai.typicalUsdPerPage("gpt-6.1-terra");
+  assert.ok(0.026 >= terra.low * 2 && 0.026 <= terra.high * 2);
 });
 
 test("request: store=false, strict JSON schema, low reasoning, output cap, only the file + fixed text", () => {
@@ -170,6 +205,9 @@ test("failures: HTTP error, incomplete, refusal, bad JSON, no usage — each a c
   const e429 = ai.parseResponse("gpt-6.1-terra", 429, { error: { message: "Rate limit" } });
   assert.equal(e429.ok, false);
   assert.match(e429.error, /429/);
+  // an error answer was not processed: no cost (not the reserve)
+  assert.equal(e429.cost, 0);
+  assert.equal(ai.parseResponse("gpt-6.1-terra", 500, null).cost, 0);
   const inc = ai.parseResponse("gpt-6.1-terra", 200, { status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [], usage: usage(5000, 16000) });
   assert.equal(inc.ok, false);
   assert.match(inc.error, /ยาวเกินไป/);
@@ -205,4 +243,6 @@ test("call: one POST to <base>/responses with the key, no retry; network error a
     throw e;
   });
   assert.match(slow.error, /หมดเวลา/);
+  // no answer: unknown whether billed -> null, so the database keeps the reserve counted
+  assert.equal(slow.cost, null);
 });

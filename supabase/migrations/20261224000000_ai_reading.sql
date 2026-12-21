@@ -34,6 +34,10 @@ alter table runtime_settings_mf
   add column if not exists ai_max_bytes bigint not null default 20971520
     constraint runtime_settings_mf_bytes_ck check (ai_max_bytes between 1 and 52428800);
 
+-- real costs are fractions of a cent (a short page on the cheaper model ~USD 0.0008): keep 6 decimals, not 4, so the
+-- stored spend is the real one (widening; existing values unchanged)
+alter table document_extractions_mf alter column est_cost_usd type numeric(12,6);
+
 -- 'mock' only counts in a test database; 'live' counts anywhere (an admin turned it on)
 create or replace function mf_ai_extract_mode() returns text
 language sql stable security definer set search_path = public as $$
@@ -90,6 +94,10 @@ begin
     'environment', coalesce(s.environment, 'production'),
     'monthly_budget_usd', coalesce(s.ai_monthly_budget_usd, 0),
     'month_spent_usd', mf_ai_month_spent(),
+    -- part of the spend that is a reserve, not a known cost: reads still running, or ended without an answer
+    'month_held_usd', (select coalesce(sum(est_cost_usd), 0) from document_extractions_mf
+                       where method = 'ai' and model is distinct from 'mock' and created_at >= mf_ai_period_start('month')
+                         and status in ('pending', 'failed') and input_tokens is null),
     'daily_reads_per_user', coalesce(s.ai_daily_reads_per_user, 0),
     'my_reads_today', mf_ai_reads_today(auth.uid()),
     'max_pages', coalesce(s.ai_max_pages, 1),
@@ -230,7 +238,8 @@ begin
   return jsonb_build_object('extraction_id', v_id, 'status', 'reserved');
 end $$;
 
--- p_error set = the read failed. Cost: the real one when the provider reported usage, else the reserve stays.
+-- p_error set = the read failed. Cost: what the app passes (the real one from the provider's usage; 0 when the provider
+-- answered with an error, which is not billed); null = no answer at all (timeout), so the reserve stays counted.
 create or replace function ai_finish_read(
   p_extraction_id uuid, p_result jsonb, p_input_tokens int, p_output_tokens int, p_cost_usd numeric, p_error text default null
 ) returns jsonb

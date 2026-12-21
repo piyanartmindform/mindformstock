@@ -4,9 +4,12 @@
 // Rules the reader is held to (prompt + checks here + the review screen + the database):
 //  - copy what is printed; never calculate, round, fill in or "fix" a number; a value it cannot read is null and the
 //    line says why (uncertain). The review screen then checks qty x price vs the line amount and the totals, row by row.
-//  - only the file and a fixed instruction are sent: no customer, project or user data. store=false (OpenAI keeps no
-//    response for later retrieval).
+//  - the WHOLE FILE is sent as it is, with everything printed on it (customer name, address, phone, tax ID, prices,
+//    notes, signatures). The admin is told so and must tick to confirm before each read. Nothing else is added: no
+//    project, customer record or user data from this system. store=false (OpenAI keeps no response for later
+//    retrieval; abuse-monitoring logs up to 30 days, not used for training).
 //  - cost: a worst case is reserved in the database before the call (ai_reserve_read), the real cost is stored after.
+//    A PDF whose page count can't be read is not sent at all.
 import { constants as zlibConstants, inflateSync } from "node:zlib";
 import type { AiResult } from "./aiExtract";
 import type { DocType } from "./documents";
@@ -19,9 +22,13 @@ export const MODEL_PRICES: Record<string, { input: number; cachedInput: number; 
 };
 export const DEFAULT_MODEL = "gpt-6.1-terra";
 export const MAX_OUTPUT_TOKENS = 16000; // visible output + reasoning; one quotation of ~200 lines fits well within it
-const PROMPT_TOKENS = 2000; // instructions + schema
-const TOKENS_PER_PDF_PAGE = 3500; // page text + page image (high detail), on the safe side
-const TOKENS_PER_PHOTO = 16000; // a large phone photo at high detail
+// Reserve (worst case) per read. Measured on the invented test documents (scripts/ai-eval, 21 Dec 2026): prompt +
+// schema ~1,300 tokens; a PDF page 1,300-3,000 (a dense 23-line page ~3,000); a photo ~1,300; output ~90 per line.
+// The reserve stays well above that. It is an estimate, not a hard cap on input: a page denser than anything tested
+// could cost more; the real cost is always what is stored (see ai_finish_read).
+const PROMPT_TOKENS = 2000;
+const TOKENS_PER_PDF_PAGE = 6000;
+const TOKENS_PER_PHOTO = 16000;
 export const READ_TIMEOUT_MS = 110_000;
 
 export function readerModel(env: Record<string, string | undefined> = process.env): string | null {
@@ -42,31 +49,77 @@ export function reserveUsd(model: string, kind: "pdf" | "image", pages: number):
   return Math.max(0.0001, Math.ceil(costUsd(model, { input_tokens: input, output_tokens: MAX_OUTPUT_TOKENS, cached_tokens: 0 }) * 1e4) / 1e4);
 }
 
-// Page count without a PDF library: count the page objects, also inside compressed object streams (/ObjStm, how
-// Chrome, Word and most current tools write PDFs). Anything it can't read gives 0 -> the route reserves for the
-// maximum (worst case), never 1.
+// What a read usually costs, from the same measurements: a short 1-page quotation ~2,600 input + ~400 output tokens;
+// a dense page ~3,600 + ~2,000. Shown to the admin as a range per page; the stored cost is always the real one.
+export function typicalUsdPerPage(model: string): { low: number; high: number } {
+  return {
+    low: costUsd(model, { input_tokens: 2600, output_tokens: 400, cached_tokens: 0 }),
+    high: costUsd(model, { input_tokens: 3600, output_tokens: 2000, cached_tokens: 0 }),
+  };
+}
+
+// Page count without a PDF library. Returns 0 = UNKNOWN, and then the file is not sent (the cost and the page limit
+// could not be checked). Known only when:
+//  - every object stream (/ObjStm, how Chrome, Word and most current tools write PDFs) could be opened, and
+//  - the page tree's own total (/Type /Pages ... /Count n, the largest one = the root) is found, and
+//  - at least that many page objects (/Type /Page) are present.
+// The result is the page tree's /Count (an older, larger tree from an edited file only over-counts: safe).
 const PAGE_RE = /\/Type\s*\/Page(?![a-zA-Z])/g;
+const PAGES_RE = /\/Type\s*\/Pages(?![a-zA-Z])/g;
+// the << ... >> dictionary around position i (nested dictionaries skipped), or "" if unbalanced
+function dictAround(t: string, i: number): string {
+  let depth = 0;
+  let from = -1;
+  for (let k = i; k > 0; k--) {
+    if (t[k] === ">" && t[k - 1] === ">") { depth++; k--; }
+    else if (t[k] === "<" && t[k - 1] === "<") {
+      if (depth === 0) { from = k - 1; break; }
+      depth--; k--;
+    }
+  }
+  if (from < 0) return "";
+  depth = 0;
+  for (let k = from; k < t.length - 1; k++) {
+    if (t[k] === "<" && t[k + 1] === "<") { depth++; k++; }
+    else if (t[k] === ">" && t[k + 1] === ">") {
+      depth--; k++;
+      if (depth === 0) return t.slice(from, k + 1);
+    }
+  }
+  return "";
+}
 export function countPdfPages(bytes: Uint8Array): number {
   const buf = Buffer.from(bytes);
-  const text = buf.toString("latin1");
-  let pages = (text.match(PAGE_RE) ?? []).length;
-  const start = /stream\r?\n/g;
+  const outer = buf.toString("latin1");
+  if (!outer.startsWith("%PDF-")) return 0;
+  const texts = [outer];
+  const start = /(?<!end)stream\r?\n/g;
   let m: RegExpExecArray | null;
-  while ((m = start.exec(text))) {
-    const dictFrom = text.lastIndexOf("obj", m.index);
-    const dict = text.slice(dictFrom, m.index);
-    if (!/\/Type\s*\/ObjStm/.test(dict) || !/\/FlateDecode/.test(dict) || /\/DecodeParms/.test(dict)) continue;
-    const end = text.indexOf("endstream", m.index);
-    if (end < 0) break;
+  while ((m = start.exec(outer))) {
+    const dict = outer.slice(outer.lastIndexOf("obj", m.index), m.index);
+    const end = outer.indexOf("endstream", m.index);
+    if (end < 0) return 0;
+    start.lastIndex = end + 9;
+    if (!/\/Type\s*\/ObjStm/.test(dict)) continue; // content/image/font streams hold no page objects
+    if (!/\/Filter\s*\/FlateDecode(?![a-zA-Z])/.test(dict) || /\/DecodeParms/.test(dict)) return 0;
     try {
-      const inner = inflateSync(buf.subarray(m.index + m[0].length, end), { finishFlush: zlibConstants.Z_SYNC_FLUSH }).toString("latin1");
-      pages += (inner.match(PAGE_RE) ?? []).length;
+      texts.push(inflateSync(buf.subarray(m.index + m[0].length, end), { finishFlush: zlibConstants.Z_SYNC_FLUSH }).toString("latin1"));
     } catch {
       return 0;
     }
-    start.lastIndex = end;
   }
-  return pages;
+  let leaves = 0;
+  let count = 0;
+  for (const t of texts) {
+    leaves += (t.match(PAGE_RE) ?? []).length;
+    const re = new RegExp(PAGES_RE.source, "g");
+    let p: RegExpExecArray | null;
+    while ((p = re.exec(t))) {
+      const c = /\/Count\s+(\d+)/.exec(dictAround(t, p.index));
+      if (c) count = Math.max(count, Number(c[1]));
+    }
+  }
+  return count > 0 && leaves >= count ? count : 0;
 }
 
 // ---- request ----------------------------------------------------------------------------------------------------
@@ -228,7 +281,8 @@ export function parseResponse(model: string, httpStatus: number, body: any): Rea
       httpStatus === 401 ? "คีย์ API ไม่ถูกต้อง" :
       httpStatus === 429 ? "ผู้ให้บริการ AI จำกัดการใช้งานหรือวงเงินหมด" :
       httpStatus >= 500 ? "ผู้ให้บริการ AI ขัดข้อง" : "ผู้ให้บริการ AI ไม่รับไฟล์นี้";
-    return { ok: false, error: `${why} (HTTP ${httpStatus}${msg ? `: ${msg}` : ""})`, usage, cost };
+    // an error answer means the request was not processed: no tokens, not billed (unless usage says otherwise)
+    return { ok: false, error: `${why} (HTTP ${httpStatus}${msg ? `: ${msg}` : ""})`, usage, cost: cost ?? 0 };
   }
   if (body?.status === "incomplete") {
     const r = body?.incomplete_details?.reason;
@@ -270,6 +324,7 @@ export async function readWithOpenAI(
     const body = await res.json().catch(() => null);
     return parseResponse(req.model, res.status, body);
   } catch (e) {
+    // no answer (timeout, connection): unknown whether it was billed -> cost null, the reserve stays counted
     const aborted = (e as Error)?.name === "AbortError";
     return { ok: false, error: aborted ? "หมดเวลารอผลการอ่าน" : "ติดต่อผู้ให้บริการ AI ไม่ได้", usage: null, cost: null };
   } finally {

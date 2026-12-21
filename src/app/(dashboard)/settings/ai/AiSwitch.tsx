@@ -10,6 +10,7 @@ export type AiStatus = {
   environment: "production" | "test";
   monthly_budget_usd: number;
   month_spent_usd: number;
+  month_held_usd: number;
   month_reads: number;
   daily_reads_per_user: number;
   my_reads_today: number;
@@ -19,7 +20,8 @@ export type AiStatus = {
 };
 
 const MODE_LABEL: Record<AiStatus["mode"], string> = { off: "ปิด", live: "เปิด (OpenAI)", mock: "ข้อมูลจำลอง (ทดสอบ)" };
-const usd = (n: number) => `$${Number(n).toFixed(2)}`;
+// costs are fractions of a cent: 4 decimals below one dollar
+const usd = (n: number) => `$${Number(n) < 1 ? Number(n).toFixed(4) : Number(n).toFixed(2)}`;
 
 export function AiSwitch({ status, appLive, appMock, model }: { status: AiStatus; appLive: boolean; appMock: boolean; model: string | null }) {
   const router = useRouter();
@@ -29,7 +31,7 @@ export function AiSwitch({ status, appLive, appMock, model }: { status: AiStatus
 
   async function setMode(mode: AiStatus["mode"]) {
     if (busy) return;
-    const ask = mode === "live" ? "เปิดการอ่านเอกสารด้วย AI? ไฟล์ที่ Admin กดอ่านจะถูกส่งไปยัง OpenAI และมีค่าใช้จ่ายตามจริง" : "ปิดการอ่านเอกสารด้วย AI?";
+    const ask = mode === "live" ? "เปิดการอ่านเอกสารด้วย AI? ไฟล์ที่ Admin กดอ่านจะถูกส่งทั้งไฟล์ (รวมข้อมูลลูกค้าที่พิมพ์ในเอกสาร) ไปยัง OpenAI และมีค่าใช้จ่ายตามจริง" : "ปิดการอ่านเอกสารด้วย AI?";
     if (!window.confirm(ask)) return;
     setBusy(true);
     setError("");
@@ -89,10 +91,17 @@ export function AiSwitch({ status, appLive, appMock, model }: { status: AiStatus
           <div><dt className="text-xs text-gray-500">วันนี้ (ของคุณ)</dt><dd>{status.my_reads_today} / {status.daily_reads_per_user} ครั้ง</dd></div>
           <div><dt className="text-xs text-gray-500">ไฟล์ละไม่เกิน</dt><dd>{status.max_pages} หน้า · {Math.round(status.max_bytes / 1048576)} MB</dd></div>
         </dl>
-        <p className="mt-3 text-xs text-gray-500">
-          ก่อนอ่านแต่ละครั้งระบบกันงบไว้เท่ากรณีแพงสุด ถ้างบเดือนนี้ไม่พอจะไม่ส่งไฟล์ไปอ่าน การอ่านที่ล้มเหลวอาจยังมีค่าใช้จ่าย
-          เดือนใหม่ (เวลาไทย) งบเริ่มนับใหม่ · ปรับงบและโควตาได้โดยผู้ดูแลฐานข้อมูลเท่านั้น
-        </p>
+        {Number(status.month_held_usd) > 0 && (
+          <p className="mt-2 text-xs text-[#8f5c05]" data-testid="ai-held">
+            รวมยอดที่กันไว้ {usd(status.month_held_usd)} ของการอ่านที่ยังไม่จบหรือไม่ได้รับคำตอบ (ไม่ทราบค่าใช้จ่ายจริง)
+          </p>
+        )}
+        <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-gray-500" data-testid="ai-cost-rules">
+          <li>ก่อนอ่าน ระบบกันงบไว้ตามค่าประมาณสูงสุดของไฟล์นั้น (ตามจำนวนหน้า) ถ้างบเดือนนี้ไม่พอจะไม่ส่งไฟล์ · PDF ที่ตรวจจำนวนหน้าไม่ได้จะไม่ถูกส่ง</li>
+          <li>หลังอ่าน บันทึกค่าใช้จ่ายจริงจากจำนวน token ที่ OpenAI แจ้ง × ราคาของโมเดล (ปกติต่ำกว่ายอดที่กันไว้มาก) · OpenAI ตอบว่าผิดพลาด = ไม่มีค่าใช้จ่าย · ไม่ได้รับคำตอบ = นับยอดที่กันไว้</li>
+          <li>ยอดที่กันไว้เป็นค่าประมาณ ไฟล์ที่ตัวอักษรแน่นมากอาจมีค่าใช้จ่ายจริงสูงกว่าเล็กน้อย จึงควรตั้งวงเงินในบัญชี OpenAI ไว้ด้วย · ระบบนับเดือนตามเวลาไทย ส่วน OpenAI นับตามเวลา UTC ยอดใกล้สิ้นเดือนจึงอาจต่างกันเล็กน้อย</li>
+          <li>ปรับงบและโควตาได้โดยผู้ดูแลฐานข้อมูลเท่านั้น</li>
+        </ul>
       </section>
     </div>
   );

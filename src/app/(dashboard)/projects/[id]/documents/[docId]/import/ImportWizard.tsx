@@ -4,7 +4,8 @@
 // the file, pick the sheet, the table (header rows, columns, last row), map columns (suggested or from a saved
 // mapping, never forced), review every row, then the database creates the draft with its own validation and totals.
 // Totals printed in the file are compared and the difference explained, never adjusted. A reader result is turned
-// into the same kind of table, so it gets the same review. purpose "sales" -> sales quotation
+// into the same kind of table, so it gets the same review; its lines can also be corrected one by one (each edit
+// re-runs the whole review: line checks, totals, explanations) and every edit is recorded with the import. purpose "sales" -> sales quotation
 // (import_quotation_from_document); "supplier" -> supplier price, a cost that never counts as sales value
 // (import_supplier_quote_from_document).
 import Link from "next/link";
@@ -61,6 +62,10 @@ const OVERRIDE_LABEL: Record<RowOverride, string> = { heading: "หัวข้�
 const PRICE_FIELDS: FieldKey[] = ["unit_price", "material_unit_price", "labour_unit_price", "line_total"];
 const ZERO = BigInt(0);
 const EMPTY_TABLE: TableSpec = { headerRow: 0, headerRows: 1, colFrom: 0, colTo: 0, rowTo: null };
+// the fields of a reader line the admin can correct (only those the review table has a column for)
+const EDIT_FIELDS: FieldKey[] = ["description", "quantity", "unit", "unit_price", "material_unit_price", "labour_unit_price", "discount_amount", "discount_percent", "line_total"];
+const NUMERIC_EDIT = new Set<FieldKey>(["quantity", "unit_price", "material_unit_price", "labour_unit_price", "discount_amount", "discount_percent", "line_total"]);
+const fieldLabel = (k: FieldKey) => FIELDS.find((f) => f.key === k)?.label ?? k;
 
 export function ImportWizard({
   projectId,
@@ -120,6 +125,9 @@ export function ImportWizard({
   const [ackMismatch, setAckMismatch] = useState(false);
   const [rowToText, setRowToText] = useState(""); // "ถึงแถว" as typed; applied on leaving the field or Enter
   const [rowToError, setRowToError] = useState("");
+  // reader result corrections: row index -> column index -> new text (the reader's own result stays as it was)
+  const [edits, setEdits] = useState<Record<number, Record<number, string>>>({});
+  const [editing, setEditing] = useState<number | null>(null);
 
   // money in the document's currency: a supplier price is shown as quoted, never converted
   const money = (n: number | string) => (isSupplier ? formatMoney(n, currency) : formatBaht(n));
@@ -161,6 +169,8 @@ export function ImportWizard({
       setSheetIdx(0);
       setTable({ headerRow: 0, headerRows: 1, colFrom: 0, colTo: Math.max(0, rowWidth(rows, 0) - 1), rowTo: null });
       setMapping(suggestMapping(rows[0] ?? []));
+      setEdits({});
+      setEditing(null);
       return;
     }
     (async () => {
@@ -187,7 +197,42 @@ export function ImportWizard({
   }, [doc.path, doc.kind, ai]);
 
   const sheet = sheets?.[sheetIdx];
-  const rows = useMemo(() => sheet?.rows ?? [], [sheet]);
+  const baseRows = useMemo(() => sheet?.rows ?? [], [sheet]);
+  const rows = useMemo(
+    () => (ai && Object.keys(edits).length ? baseRows.map((r, i) => (edits[i] ? r.map((c, j) => edits[i][j] ?? c) : r)) : baseRows),
+    [ai, baseRows, edits]
+  );
+  // reader lines are rows 2..n+1 of its table (row 1 = header; the summary rows after them are not editable)
+  const aiLineRow = (rowNo: number) => !!ai && rowNo >= 2 && rowNo <= ai.result.items.length + 1;
+  const editFields = EDIT_FIELDS.filter((k) => mapping[k] !== undefined);
+  function setCell(rowNo: number, col: number, v: string) {
+    const i = rowNo - 1;
+    setEdits((e) => {
+      const row = { ...(e[i] ?? {}) };
+      if (v === (baseRows[i]?.[col] ?? "")) delete row[col];
+      else row[col] = v;
+      const n = { ...e };
+      if (Object.keys(row).length) n[i] = row;
+      else delete n[i];
+      return n;
+    });
+  }
+  function resetRow(rowNo: number) {
+    setEdits((e) => {
+      const n = { ...e };
+      delete n[rowNo - 1];
+      return n;
+    });
+  }
+  const colField = (col: number) => (Object.keys(mapping) as FieldKey[]).find((k) => mapping[k] === col);
+  const editNotes = Object.entries(edits).map(
+    ([i, cols]) =>
+      `แถว ${Number(i) + 1}: แก้จากผลอ่าน AI — ` +
+      Object.entries(cols)
+        .map(([c, v]) => `${colField(Number(c)) ? fieldLabel(colField(Number(c))!) : colName(Number(c))} ${baseRows[Number(i)]?.[Number(c)] || "(ว่าง)"} → ${v || "(ว่าง)"}`)
+        .join(", ")
+        .slice(0, 400)
+  );
   const merges = useMemo(() => sheet?.merges ?? [], [sheet]);
   const width = Math.max(1, rowWidth(rows, table.headerRow));
   const labels = useMemo(() => combinedHeader(rows, merges, { ...table, colFrom: 0, colTo: width - 1 }), [rows, merges, table, width]);
@@ -403,6 +448,7 @@ export function ImportWizard({
       ...skipped.filter((r) => r.kind === "invalid").map((r) => `แถว ${r.rowNo}: ${r.note} — ไม่นำเข้า`),
       ...parsed.filter((r) => r.item && excluded.has(r.rowNo)).map((r) => `แถว ${r.rowNo}: ผู้ใช้เลือกไม่นำเข้า`),
       ...Object.entries(overrides).map(([n, v]) => `แถว ${n}: ผู้ใช้กำหนดเป็น ${OVERRIDE_LABEL[v]}`),
+      ...editNotes,
       ...(discMode === "percent" && discountSatang ? [`ส่วนลดท้ายเอกสาร ${pctValue}% = ${discountText}`] : []),
     ];
     const common = {
@@ -421,7 +467,7 @@ export function ImportWizard({
           : { material_unit_price: null, labour_unit_price: null }),
       })),
       p_source: ai
-        ? { file_name: doc.fileName, reader: ai.model, mock: !!ai.result.mock, rows_read: parsed.length, rows_imported: items.length }
+        ? { file_name: doc.fileName, reader: ai.model, mock: !!ai.result.mock, rows_read: parsed.length, rows_imported: items.length, rows_edited: editNotes.length }
         : {
             file_name: doc.fileName,
             sheet: sheet?.name,
@@ -542,7 +588,10 @@ export function ImportWizard({
               </ul>
             </div>
           )}
-          <p className="mt-2 text-xs text-muted">ตรวจทุกแถวกับเอกสารจริงก่อนบันทึก ผลการอ่านอาจผิดได้ AI ไม่คำนวณหรือเติมตัวเลขเอง ช่องที่อ่านไม่ได้จะว่างไว้</p>
+          <p className="mt-2 text-xs text-muted">
+            ตรวจทุกแถวกับเอกสารจริงก่อนบันทึก ผลการอ่านอาจผิดได้ AI ไม่คำนวณหรือเติมตัวเลขเอง ช่องที่อ่านไม่ได้จะว่างไว้ ·
+            กด “แก้ไข” ที่แถวในขั้นตรวจรายการเพื่อแก้ให้ตรงกับเอกสาร ระบบคำนวณยอดและเทียบยอดรวมใหม่ทันที
+          </p>
           {!ai.result.mock && (
             <div className="mt-2 flex justify-end">
               <button type="button" onClick={discardRead} disabled={saving} className={btnSecondary} data-testid="ai-discard">
@@ -746,6 +795,56 @@ export function ImportWizard({
                     )}
                     {r.note && (
                       <p className={`mt-0.5 text-xs ${r.kind === "invalid" ? "text-[#b2433d]" : r.kind === "item" ? "text-[#8f5c05]" : "text-muted"}`}>{r.note}</p>
+                    )}
+                    {aiLineRow(r.rowNo) && editFields.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        {edits[r.rowNo - 1] && (
+                          <span className="rounded-full bg-[#eef8fd] px-2 py-0.5 text-xs font-semibold text-[#0f5f86]" data-testid={`edited-${r.rowNo}`}>
+                            ✎ แก้ไขแล้ว
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setEditing(editing === r.rowNo ? null : r.rowNo)}
+                          aria-expanded={editing === r.rowNo}
+                          className="min-h-[44px] rounded-[9px] border border-[#d5dee7] bg-white px-3 text-sm font-semibold text-[#1676a8] md:min-h-8 md:text-xs"
+                          data-testid={`edit-row-${r.rowNo}`}
+                        >
+                          {editing === r.rowNo ? "เสร็จ" : "แก้ไข"}
+                        </button>
+                        {edits[r.rowNo - 1] && (
+                          <button type="button" onClick={() => resetRow(r.rowNo)} className="min-h-[44px] px-2 text-sm text-muted underline md:min-h-8 md:text-xs">
+                            คืนค่าที่อ่านได้
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {editing === r.rowNo && aiLineRow(r.rowNo) && (
+                      <div className="mt-2 grid grid-cols-1 gap-2 rounded-[9px] border border-[#bfe3f5] bg-[#f6fbfe] p-3 sm:grid-cols-2 lg:grid-cols-4" data-testid={`row-editor-${r.rowNo}`}>
+                        {editFields.map((k) => {
+                          const col = mapping[k]!;
+                          const id = `edit-${r.rowNo}-${k}`;
+                          const value = rows[r.rowNo - 1]?.[col] ?? "";
+                          const original = baseRows[r.rowNo - 1]?.[col] ?? "";
+                          return (
+                            <div key={k} className={`flex min-w-0 flex-col gap-1 ${k === "description" ? "sm:col-span-2 lg:col-span-4" : ""}`}>
+                              <label htmlFor={id} className={label}>{fieldLabel(k)}</label>
+                              {k === "description" ? (
+                                <textarea id={id} value={value} rows={2} onChange={(e) => setCell(r.rowNo, col, e.target.value)} className={`${control} h-auto py-2`} />
+                              ) : (
+                                <input
+                                  id={id}
+                                  value={value}
+                                  inputMode={NUMERIC_EDIT.has(k) ? "decimal" : undefined}
+                                  onChange={(e) => setCell(r.rowNo, col, e.target.value)}
+                                  className={control}
+                                />
+                              )}
+                              {value !== original && <span className="text-xs text-muted">อ่านได้: {original || "(ว่าง)"}</span>}
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
                     {textRow && (
                       <div className="mt-1.5 flex flex-wrap items-center gap-2">

@@ -118,7 +118,8 @@ outer: for (const c of CASES) {
   const kind = c.photo ? "image" : "pdf";
   const file = new URL(`${c.id}.${c.photo ? "jpg" : "pdf"}`, DOCS);
   const bytes = readFileSync(file);
-  const pages = kind === "pdf" ? ai.countPdfPages(bytes) || 10 : 1;
+  const pages = kind === "pdf" ? ai.countPdfPages(bytes) : 1;
+  if (pages < 1) throw new Error(`${c.id}: page count unknown, not sent (same rule as the app)`);
   for (const model of MODELS) {
     const reserve = ai.reserveUsd(model, kind, pages);
     if (spent + reserve > BUDGET) {

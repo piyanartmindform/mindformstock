@@ -2,10 +2,10 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUserRole } from "@/lib/auth";
-import { AI_READABLE, IMPORTABLE, type DocKind, type DocType } from "@/lib/documents";
+import { AI_READABLE, DOCS_BUCKET, IMPORTABLE, type DocKind, type DocType } from "@/lib/documents";
 import { isAiResult, type AiResult } from "@/lib/aiExtract";
 import { aiReadMode } from "@/lib/aiGate";
-import { costUsd, readerModel, reserveUsd } from "@/lib/aiOpenAI";
+import { countPdfPages, readerModel, reserveUsd, typicalUsdPerPage } from "@/lib/aiOpenAI";
 import { PageHeading, linkText } from "../../../../ui";
 import { ImportWizard, type ImportTarget, type SavedMapping } from "./ImportWizard";
 import { ReadDocument, type LiveInfo } from "./ReadDocument";
@@ -78,16 +78,25 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
         reused: !!x.source?.reused_from,
       };
     if (!aiSource) {
-      // live: what a read costs, and what is left this month (shown before the admin presses the button)
+      // live: this file's pages, what reading it usually costs and what is reserved, and what is left this month
+      // (shown before the admin presses the button; the route and the database check all of it again)
       let live: LiveInfo | null = null;
       const model = readerModel();
       if (readMode === "live" && model) {
         const { data: st } = await supabase.rpc("get_ai_reading_status");
         const kind = doc.file_kind === "pdf" ? "pdf" : "image";
+        let pages: number | null = 1;
+        if (kind === "pdf") {
+          const { data: file } = await supabase.storage.from(DOCS_BUCKET).download(doc.storage_path);
+          pages = file ? countPdfPages(new Uint8Array(await file.arrayBuffer())) || null : null;
+        }
+        const per = typicalUsdPerPage(model);
         live = {
           model,
-          typicalUsd: costUsd(model, { input_tokens: kind === "pdf" ? 9000 : 18000, output_tokens: 4000, cached_tokens: 0 }),
-          maxUsd: reserveUsd(model, kind, kind === "pdf" ? Number(st?.max_pages ?? 10) : 1),
+          pages,
+          typicalLowUsd: per.low * (pages ?? 1),
+          typicalHighUsd: per.high * (pages ?? 1),
+          reserveUsd: pages ? reserveUsd(model, kind, pages) : null,
           spentUsd: Number(st?.month_spent_usd ?? 0),
           budgetUsd: Number(st?.monthly_budget_usd ?? 0),
           readsToday: Number(st?.my_reads_today ?? 0),

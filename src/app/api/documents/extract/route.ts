@@ -3,9 +3,11 @@
 //
 // Two readers, chosen by the database switch (runtime_settings_mf) among those this deployment allows (aiGate):
 //  - mock (test databases only): fixed fake data, the file is not read (save_ai_extraction).
-//  - live (Phase 2D): the file is sent to OpenAI (aiOpenAI.ts). The database first reserves the worst-case cost under
-//    the monthly budget and the per-user daily quota (ai_reserve_read), then stores the result and the real cost
-//    (ai_finish_read). Same file read before -> its result is reused at no cost.
+//  - live (Phase 2D): the WHOLE file is sent to OpenAI (aiOpenAI.ts), only after the admin confirmed exactly that
+//    (confirm_send_file). A PDF whose page count can't be read is refused here, before any reservation or call. The
+//    database then reserves this file's worst-case cost under the monthly budget and the per-user daily quota
+//    (ai_reserve_read), and stores the result with the real cost (ai_finish_read). Same file read before -> its
+//    result is reused at no cost.
 // Runs with the caller's own session: the document/file reads (admin-only RLS) and the functions' admin + allowlist
 // checks apply exactly as in the browser. No service-role key is used. The OpenAI key never leaves the server.
 import { NextRequest, NextResponse } from "next/server";
@@ -58,6 +60,7 @@ export async function POST(req: NextRequest) {
   }
 
   // ---- live ----
+  if (b.confirm_send_file !== true) return fail("ต้องยืนยันก่อนว่ายอมให้ส่งไฟล์ทั้งไฟล์ไปยัง OpenAI", 400);
   const model = readerModel();
   if (!model) return fail("ตั้งค่าโมเดล AI ไม่ถูกต้อง (OPENAI_MODEL)", 500);
   const { data: file, error: dlErr } = await supabase.storage.from(DOCS_BUCKET).download(doc.storage_path);
@@ -67,11 +70,9 @@ export async function POST(req: NextRequest) {
   if (!magic || !magic.every((x, i) => bytes[i] === x)) return fail("ไฟล์ไม่ตรงกับชนิดที่ระบุ", 400);
   const kind = doc.file_kind === "pdf" ? "pdf" : "image";
 
-  const status = await supabase.rpc("get_ai_reading_status");
-  const maxPages = Number(status.data?.max_pages ?? 10);
-  const counted = kind === "pdf" ? countPdfPages(bytes) : 1;
-  // pages hidden in compressed streams: reserve for the maximum
-  const pages = counted > 0 ? counted : maxPages;
+  // the reserve and the page limit need the page count: without it, nothing is sent and nothing is reserved
+  const pages = kind === "pdf" ? countPdfPages(bytes) : 1;
+  if (pages < 1) return fail("ตรวจจำนวนหน้าของ PDF นี้ไม่ได้ จึงไม่ส่งไปอ่านด้วย AI — ลองสั่งพิมพ์/บันทึกเป็น PDF ใหม่ หรือถ่ายรูปเฉพาะหน้าที่มีรายการ", 400);
 
   const { data: r, error: rErr } = await supabase.rpc("ai_reserve_read", {
     p_document_id: doc.id,

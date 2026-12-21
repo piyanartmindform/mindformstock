@@ -29,6 +29,8 @@ drop function if exists mf_ai_period_start(text);
 drop table if exists ai_setting_events_mf;
 
 update runtime_settings_mf set ai_extract_mode = 'off', updated_at = now() where ai_extract_mode = 'live';
+-- back to the 2B precision (only mock rows can exist here: checked above under the lock)
+alter table document_extractions_mf alter column est_cost_usd type numeric(10,4);
 alter table runtime_settings_mf
   drop column if exists ai_max_bytes,
   drop column if exists ai_max_pages,
