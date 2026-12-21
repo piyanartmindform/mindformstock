@@ -403,9 +403,10 @@ export function ImportWizard({
         quantity: dec(it.quantity, 3),
         unit_price: dec(it.unit_price, 2),
         discount_amount: dec(it.discount_amount, 2),
+        // both keys always sent (null = no split), as the quotation form does
         ...(it.material_unit_price !== undefined && it.labour_unit_price !== undefined
           ? { material_unit_price: dec(it.material_unit_price, 2), labour_unit_price: dec(it.labour_unit_price, 2) }
-          : {}),
+          : { material_unit_price: null, labour_unit_price: null }),
       })),
       p_source: ai
         ? { file_name: doc.fileName, reader: ai.model, mock: !!ai.result.mock, rows_read: parsed.length, rows_imported: items.length }

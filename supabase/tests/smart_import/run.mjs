@@ -171,6 +171,36 @@ const zeroLab = await salesImport(db, await addDoc(db, P1, "zero.csv", "8"), "�
 const zl = await items(db, "quotation_items_mf", "quotation_id", zeroLab.quotation_id);
 record("S12 labour 0 allowed (material only, split kept)", num(zl[0].m) === 100 && num(zl[0].l) === 0 && num(zl[0].unit_price) === 100);
 
+// --- review r3: both split columns set or both empty, at the table itself ---
+await as(db, "postgres");
+const [line1] = await q(db, "select id from quotation_items_mf where quotation_id = $1 and line_no = 1", [rev.id]);
+await expectError("C1 sales line with labour but no material is refused by the constraint",
+  () => q(db, "update quotation_items_mf set material_unit_price = null where id = $1", [line1.id]), /quotation_items_mf_split_ck/);
+await expectError("C2 sales line with material but no labour is refused by the constraint",
+  () => q(db, "update quotation_items_mf set labour_unit_price = null where id = $1", [line1.id]), /quotation_items_mf_split_ck/);
+await expectError("C3 unsplit sales line given only a material price is refused by the constraint",
+  () => q(db, "update quotation_items_mf set material_unit_price = unit_price where quotation_id = $1 and line_no = 3", [rev.id]), /quotation_items_mf_split_ck/);
+await as(db, ADMIN);
+
+// --- review r3: an app that predates the split must not wipe it ---
+const legacyPayload = SPLIT.map(({ material_unit_price, labour_unit_price, ...x }) =>
+  ({ ...x, unit_price: x.unit_price ?? (Number(material_unit_price) + Number(labour_unit_price)).toFixed(2) }));
+const draftHeader = JSON.stringify({ doc_no: "QT-BOQ2", vat_mode: "exclusive", vat_rate: "7" });
+const keep = await items(db, "quotation_items_mf", "quotation_id", imp2.quotation_id);
+await expectError("L1 saving a split draft from a payload with no split keys (old app) is refused",
+  () => q(db, "select save_quotation_draft($1, $2, null, $3::jsonb, $4::jsonb)", [imp2.quotation_id, P1, draftHeader, JSON.stringify(legacyPayload)]),
+  /หน้าจอเป็นเวอร์ชันเก่า/);
+record("L2 ... and the saved lines, split and totals are unchanged",
+  JSON.stringify(await items(db, "quotation_items_mf", "quotation_id", imp2.quotation_id)) === JSON.stringify(keep), JSON.stringify(keep));
+const explicitNull = legacyPayload.map((x) => ({ ...x, material_unit_price: null, labour_unit_price: null }));
+await q(db, "select save_quotation_draft($1, $2, null, $3::jsonb, $4::jsonb)", [imp2.quotation_id, P1, draftHeader, JSON.stringify(explicitNull)]);
+const cleared = await items(db, "quotation_items_mf", "quotation_id", imp2.quotation_id);
+record("L3 the new app removing the split on purpose (keys sent as null) is saved; prices unchanged",
+  cleared.every((x) => x.m === null && x.l === null) && cleared.map((x) => x.unit_price).join() === keep.map((x) => x.unit_price).join(), JSON.stringify(cleared));
+await q(db, "select save_quotation_draft($1, $2, null, $3::jsonb, $4::jsonb)", [imp2.quotation_id, P1, draftHeader, JSON.stringify(legacyPayload)]);
+record("L4 an old-app payload on a draft without any split still saves as before",
+  (await items(db, "quotation_items_mf", "quotation_id", imp2.quotation_id)).length === 3);
+
 // --- supplier keeps the split, separate from sales ---
 const valueBefore = (await q(db, "select coalesce(sum(value_before_vat), 0) v from project_values_mf"))[0].v;
 const sup = await supplierImport(db, await addDoc(db, P1, "sup-boq.csv", "9", "supplier_quote"),
@@ -181,6 +211,18 @@ record("SU2 supplier quote does not change the project's sales value",
   (await q(db, "select coalesce(sum(value_before_vat), 0) v from project_values_mf"))[0].v === valueBefore);
 const oldSupIt = await items(db, "supplier_quote_items_mf", "supplier_quote_id", oldSup.supplier_quote_id);
 record("SU3 pre-existing supplier lines untouched", oldSupIt.length === 1 && num(oldSupIt[0].line_total) === 31.5 && oldSupIt[0].m === null);
+
+await as(db, "postgres");
+await expectError("L5 supplier writer refuses the same old-app payload for lines that have a split",
+  async () => {
+    const [s] = await q(db, "select id from supplier_quotes_mf where doc_no = 'PI-2'");
+    await q(db, "select mf_supplier_quote_put_items($1, $2::jsonb)", [s.id, JSON.stringify(legacyPayload)]);
+  }, /หน้าจอเป็นเวอร์ชันเก่า/);
+await expectError("C4 supplier line with labour but no material is refused by the constraint",
+  () => q(db, "update supplier_quote_items_mf set material_unit_price = null where material_unit_price is not null"), /supplier_quote_items_mf_split_ck/);
+await expectError("C5 supplier line with material but no labour is refused by the constraint",
+  () => q(db, "update supplier_quote_items_mf set labour_unit_price = null where labour_unit_price is not null"), /supplier_quote_items_mf_split_ck/);
+await as(db, ADMIN);
 
 // --- saved mappings: structure only ---
 const m1 = await saveMapping(db, "sales", HASH, SPEC);
@@ -231,6 +273,8 @@ const rls = await q(db, "select relrowsecurity r from pg_class where relname = '
 record("PM2 RLS on import_mappings_mf", rls[0].r === true);
 
 // --- rollback ---
+record("B0 rollback locks the item and mapping tables before checking (no split written between check and drop)",
+  /lock table quotation_items_mf, supplier_quote_items_mf, import_mappings_mf in share row exclusive mode;[\s\S]*Rollback aborted/.test(ROLLBACK));
 await expectError("B1 rollback refuses while split lines / saved mappings exist", () => db.exec(ROLLBACK), /Rollback aborted/);
 await db.exec("rollback");
 const db2 = await fresh();
@@ -242,9 +286,11 @@ const defsBefore = await defs();
 const colsBefore = await cols();
 await db2.exec(MIGRATION);
 await db2.exec(ROLLBACK);
+const defsAfter = await defs(), colsAfter = await cols();
 record("B2 rollback restores the previous functions exactly and drops the new columns/table",
-  (await defs()) === defsBefore && (await cols()) === colsBefore &&
-  (await q(db2, "select count(*) n from pg_class where relname = 'import_mappings_mf'"))[0].n == 0);
+  defsAfter === defsBefore && colsAfter === colsBefore &&
+  (await q(db2, "select count(*) n from pg_class where relname = 'import_mappings_mf'"))[0].n == 0,
+  `cols ${colsBefore}->${colsAfter}; same defs ${defsAfter === defsBefore}`);
 await as(db2, ADMIN);
 const P9 = (await q(db2, "insert into projects_mf (customer_id, name) values ($1, 'หลัง rollback') returning id", [CUST_A]))[0].id;
 const r9 = await salesImport(db2, await addDoc(db2, P9, "rb.csv", "a"), "หลัง rollback", { doc_no: "QT-RB" }, [{ description: "x", quantity: "1", unit_price: "1" }]);

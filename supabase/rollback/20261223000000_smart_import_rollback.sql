@@ -5,11 +5,14 @@
 
 begin;
 
+-- No new split line or mapping may appear between the check below and the drops: writers wait until commit.
+lock table quotation_items_mf, supplier_quote_items_mf, import_mappings_mf in share row exclusive mode;
+
 do $$
 declare a int; b int; c int;
 begin
-  select count(*) into a from quotation_items_mf where material_unit_price is not null;
-  select count(*) into b from supplier_quote_items_mf where material_unit_price is not null;
+  select count(*) into a from quotation_items_mf where material_unit_price is not null or labour_unit_price is not null;
+  select count(*) into b from supplier_quote_items_mf where material_unit_price is not null or labour_unit_price is not null;
   select count(*) into c from import_mappings_mf;
   if a > 0 or b > 0 or c > 0 then
     raise exception 'Rollback aborted: % sales line(s) and % supplier line(s) use material/labour, % saved mapping(s). Revert app code instead.', a, b, c;

@@ -20,14 +20,16 @@ alter table quotation_items_mf add column if not exists labour_unit_price numeri
 alter table quotation_items_mf drop constraint if exists quotation_items_mf_split_ck;
 alter table quotation_items_mf add constraint quotation_items_mf_split_ck check (
   (material_unit_price is null and labour_unit_price is null)
-  or (material_unit_price >= 0 and labour_unit_price >= 0 and material_unit_price + labour_unit_price = unit_price));
+  or (material_unit_price is not null and labour_unit_price is not null
+      and material_unit_price >= 0 and labour_unit_price >= 0 and material_unit_price + labour_unit_price = unit_price));
 
 alter table supplier_quote_items_mf add column if not exists material_unit_price numeric(14,2);
 alter table supplier_quote_items_mf add column if not exists labour_unit_price numeric(14,2);
 alter table supplier_quote_items_mf drop constraint if exists supplier_quote_items_mf_split_ck;
 alter table supplier_quote_items_mf add constraint supplier_quote_items_mf_split_ck check (
   (material_unit_price is null and labour_unit_price is null)
-  or (material_unit_price >= 0 and labour_unit_price >= 0 and material_unit_price + labour_unit_price = unit_price));
+  or (material_unit_price is not null and labour_unit_price is not null
+      and material_unit_price >= 0 and labour_unit_price >= 0 and material_unit_price + labour_unit_price = unit_price));
 
 -- One rule for both tables: returns the unit price to store and the split (or nulls). Never adjusts a number to
 -- make it fit: a unit price that is not material + labour is refused with both numbers in the message.
@@ -67,6 +69,16 @@ declare
 begin
   if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
     raise exception 'ต้องมีรายการอย่างน้อย 1 รายการ' using errcode = 'P0001';
+  end if;
+  -- A client that predates the split sends no split keys at all. Replacing the lines from such a payload would
+  -- silently drop the material/labour already saved, so it is refused instead (the new app always sends both
+  -- keys, null for a line without a split).
+  if exists (select 1 from quotation_items_mf where quotation_id = p_id
+                and (material_unit_price is not null or labour_unit_price is not null))
+     and not exists (select 1 from jsonb_array_elements(p_items) e
+                      where jsonb_typeof(e) = 'object' and (e ? 'material_unit_price' or e ? 'labour_unit_price')) then
+    raise exception 'รายการเดิมมีค่าวัสดุ/ค่าแรง แต่ข้อมูลที่ส่งมาไม่มีช่องนี้ (หน้าจอเป็นเวอร์ชันเก่า) — ไม่ได้บันทึก กรุณาโหลดหน้าใหม่แล้วบันทึกอีกครั้ง'
+      using errcode = 'P0001';
   end if;
   delete from quotation_items_mf where quotation_id = p_id;
   for r in
@@ -119,6 +131,16 @@ declare
 begin
   if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
     raise exception 'ต้องมีรายการอย่างน้อย 1 รายการ' using errcode = 'P0001';
+  end if;
+  -- A client that predates the split sends no split keys at all. Replacing the lines from such a payload would
+  -- silently drop the material/labour already saved, so it is refused instead (the new app always sends both
+  -- keys, null for a line without a split).
+  if exists (select 1 from supplier_quote_items_mf where supplier_quote_id = p_id
+                and (material_unit_price is not null or labour_unit_price is not null))
+     and not exists (select 1 from jsonb_array_elements(p_items) e
+                      where jsonb_typeof(e) = 'object' and (e ? 'material_unit_price' or e ? 'labour_unit_price')) then
+    raise exception 'รายการเดิมมีค่าวัสดุ/ค่าแรง แต่ข้อมูลที่ส่งมาไม่มีช่องนี้ (หน้าจอเป็นเวอร์ชันเก่า) — ไม่ได้บันทึก กรุณาโหลดหน้าใหม่แล้วบันทึกอีกครั้ง'
+      using errcode = 'P0001';
   end if;
   delete from supplier_quote_items_mf where supplier_quote_id = p_id;
   for r in
