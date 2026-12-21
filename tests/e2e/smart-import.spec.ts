@@ -304,3 +304,61 @@ test("review #2 + #4: changing sheet clears discount and the mismatch tick; 'ถ
   await expect(page.getByTestId("import-summary")).toContainText("นำเข้า 12 รายการ");
   await expect(page.locator("#src-total")).toHaveValue("1300");
 });
+
+test("review r2: a range change that drops the file's discount clears it (typed discounts stay); any change clears the totals tick", async ({ page }) => {
+  desktopOnly();
+  test.setTimeout(120_000);
+  const pid = await freshProject(`งาน Smart Import ช่วงแถว ${Date.now()}`);
+  await login(page, ADMIN);
+  await page.goto(`/projects/${pid}?tab=documents`);
+  await upload(page, "two-sheets.xlsx");
+  await docItem(page, "two-sheets.xlsx").getByRole("link", { name: "นำเข้าเป็นใบเสนอราคา" }).click();
+  const discount = page.locator("#imp-discount");
+  const unit = page.getByLabel("หน่วยส่วนลดท้ายเอกสาร");
+  const rowTo = page.locator("#imp-row-to");
+  const ack = page.getByLabel("ตรวจแล้ว ยืนยันนำเข้าแม้ยอดไม่ตรง");
+
+  // the 10% on row 5 is read from the file
+  await expect(discount).toHaveValue("10");
+  await expect(unit).toHaveValue("percent");
+  await expect(page.getByTestId("discount-source")).toHaveText("อ่านจากแถว 5 ในไฟล์");
+
+  // "ถึงแถว" 4 cuts the discount row off: the discount it filled goes too, and the totals still match
+  await rowTo.fill("4");
+  await rowTo.press("Tab");
+  await expect(discount).toHaveValue("");
+  await expect(unit).toHaveValue("amount");
+  await expect(page.getByTestId("discount-source")).toHaveCount(0);
+  await expect(page.locator('[data-check="subtotal"]')).toContainText("✓ ตรงกัน");
+  // back to automatic: the discount row is in the table again and fills the empty field
+  await rowTo.fill("");
+  await rowTo.press("Tab");
+  await expect(discount).toHaveValue("10");
+  await expect(unit).toHaveValue("percent");
+
+  // the tick confirms one set of figures: editing a file total (even one that still matches) or leaving a line out clears it
+  await page.locator("#src-total").fill("1");
+  await ack.check();
+  await page.locator("#src-vat").fill("126.00");
+  await expect(page.locator('[data-check="vat"]')).toContainText("✓ ตรงกัน");
+  await expect(ack).not.toBeChecked();
+  await ack.check();
+  await page.getByLabel("นำเข้าแถว 3").uncheck();
+  await expect(ack).not.toBeChecked();
+  await page.getByLabel("นำเข้าแถว 3").check();
+
+  // a discount the user types is theirs: range changes never clear or replace it
+  await unit.selectOption("amount");
+  await discount.fill("50");
+  await expect(page.getByTestId("discount-source")).toHaveText("กรอกเอง (ในไฟล์แถว 5)");
+  await rowTo.fill("4");
+  await rowTo.press("Tab");
+  await expect(page.getByTestId("import-summary")).toContainText("นำเข้า 2 รายการ");
+  await expect(discount).toHaveValue("50");
+  await expect(unit).toHaveValue("amount");
+  await rowTo.fill("");
+  await rowTo.press("Tab");
+  await expect(discount).toHaveValue("50");
+  await expect(unit).toHaveValue("amount");
+  await expect(page.locator('[data-check="subtotal"]')).toContainText("ไม่ตรง"); // 2,000 − 50 vs the file's 1,800: shown, not adjusted
+});

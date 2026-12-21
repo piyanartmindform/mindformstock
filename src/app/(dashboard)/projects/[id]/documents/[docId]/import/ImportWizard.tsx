@@ -9,7 +9,7 @@
 // (import_supplier_quote_from_document).
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { friendlyDbError } from "@/lib/projects";
 import { DOCS_BUCKET, type DocKind } from "@/lib/documents";
@@ -106,6 +106,10 @@ export function ImportWizard({
   const [vatRate, setVatRate] = useState(aiHeader.vat_rate && aiHeader.vat_mode !== "none" ? aiHeader.vat_rate : "7");
   const [docDiscount, setDocDiscount] = useState("");
   const [discMode, setDiscMode] = useState<"amount" | "percent">("amount");
+  // true while the bill discount is the one read from the file; typing or changing baht/% makes it the user's own
+  const [discAuto, setDiscAuto] = useState(false);
+  const discRef = useRef({ auto: false, value: "" });
+  discRef.current = { auto: discAuto, value: docDiscount };
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [doneHref, setDoneHref] = useState(""); // draft made, but saving the mapping failed: let the user go on
@@ -141,6 +145,7 @@ export function ImportWizard({
     // another sheet is another document: nothing typed or confirmed for the previous one carries over
     setDocDiscount("");
     setDiscMode("amount");
+    setDiscAuto(false);
     setSrcTotals({ gross: "", subtotal: "", vat: "", total: "" });
     setAckMismatch(false);
     setError("");
@@ -222,9 +227,18 @@ export function ImportWizard({
   useEffect(() => {
     const d = (JSON.parse(detectedKey) as [number, ReturnType<typeof findDocumentTotals>])[1];
     setSrcTotals({ gross: d.gross?.value ?? "", subtotal: d.subtotal?.value ?? "", vat: d.vat?.value ?? "", total: d.total?.value ?? "" });
+    // the file's bill discount fills an empty or file-filled field, and leaves with its row (e.g. after "ถึงแถว"
+    // or the column range cut it off); a discount the user typed is never changed here
+    const { auto, value } = discRef.current;
+    if (!auto && value.trim() !== "") return;
     if (d.discount) {
       setDiscMode(d.discount.percent ? "percent" : "amount");
       setDocDiscount(d.discount.percent ?? d.discount.value);
+      setDiscAuto(true);
+    } else if (auto) {
+      setDocDiscount("");
+      setDiscMode("amount");
+      setDiscAuto(false);
     }
   }, [detectedKey]);
   const sat = (n: number) => toScaled(n.toFixed(2), 2) as bigint;
@@ -238,8 +252,9 @@ export function ImportWizard({
     return { key, raw, invalid: value === null, doc, ours, diff: doc === null ? null : ours - doc };
   });
   const mismatches = checks.filter((c) => c.diff !== null && c.diff !== ZERO);
-  const mismatchKey = mismatches.map((c) => `${c.key}:${c.diff}`).join(",");
-  useEffect(() => setAckMismatch(false), [mismatchKey]);
+  // the confirmation is for one set of figures: any change to what the comparison uses clears it
+  const calcKey = JSON.stringify([sheetIdx, table, mapping, items, discountText, vatMode, vatRate, srcTotals]);
+  useEffect(() => setAckMismatch(false), [calcKey]);
   const reasons = mismatches.length
     ? explainTotals(parsed, excluded, {
         vatMode,
@@ -827,11 +842,24 @@ export function ImportWizard({
           <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="imp-discount" className={label}>ส่วนลดท้ายเอกสาร ({discMode === "percent" ? "%" : isSupplier ? currency : "บาท"})</label>
             <div className="flex gap-2">
-              <input id="imp-discount" inputMode="decimal" value={docDiscount} onChange={(e) => setDocDiscount(e.target.value)} placeholder="0" className={control} />
+              <input
+                id="imp-discount"
+                inputMode="decimal"
+                value={docDiscount}
+                onChange={(e) => {
+                  setDocDiscount(e.target.value);
+                  setDiscAuto(false);
+                }}
+                placeholder="0"
+                className={control}
+              />
               <select
                 aria-label="หน่วยส่วนลดท้ายเอกสาร"
                 value={discMode}
-                onChange={(e) => setDiscMode(e.target.value as "amount" | "percent")}
+                onChange={(e) => {
+                  setDiscMode(e.target.value as "amount" | "percent");
+                  setDiscAuto(false);
+                }}
                 className={`${control} w-24 shrink-0`}
               >
                 <option value="amount">{isSupplier ? currency : "บาท"}</option>
@@ -841,7 +869,11 @@ export function ImportWizard({
             {discMode === "percent" && discountSatang !== null && discountSatang > ZERO && (
               <p className="text-xs text-muted" data-testid="discount-baht">= {money(Number(discountSatang) / 100)} (ปัดเป็นสตางค์ ครึ่งขึ้น)</p>
             )}
-            {detected.discount && <p className="text-xs text-muted">อ่านจากแถว {detected.discount.rowNo} ในไฟล์</p>}
+            {discAuto && detected.discount ? (
+              <p className="text-xs text-muted" data-testid="discount-source">อ่านจากแถว {detected.discount.rowNo} ในไฟล์</p>
+            ) : detected.discount && docDiscount.trim() !== "" ? (
+              <p className="text-xs text-muted" data-testid="discount-source">กรอกเอง (ในไฟล์แถว {detected.discount.rowNo})</p>
+            ) : null}
           </div>
         </div>
         <dl className="ml-auto mt-5 max-w-sm space-y-1.5 border-t border-line pt-4 text-sm">
