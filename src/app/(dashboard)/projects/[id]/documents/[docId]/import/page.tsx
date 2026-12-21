@@ -6,7 +6,7 @@ import { AI_READABLE, IMPORTABLE, type DocKind, type DocType } from "@/lib/docum
 import { isAiResult, type AiResult } from "@/lib/aiExtract";
 import { aiReadMode } from "@/lib/aiGate";
 import { PageHeading, linkText } from "../../../../ui";
-import { ImportWizard, type ImportTarget } from "./ImportWizard";
+import { ImportWizard, type ImportTarget, type SavedMapping } from "./ImportWizard";
 import { ReadDocument } from "./ReadDocument";
 import { SourceSplit } from "../../SourceSplit";
 
@@ -117,6 +117,19 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
     supplierNames = Array.from(seen.values()).sort((a, b) => a.localeCompare(b, "th"));
   }
 
+  // saved column layouts for this kind of document (admin-only table; structure only, no labels or prices)
+  let savedMappings: SavedMapping[] = [];
+  if (isSheet) {
+    const { data: maps } = await supabase
+      .from("import_mappings_mf")
+      .select("id, header_hash, spec, use_count")
+      .eq("purpose", purpose)
+      .is("archived_at", null)
+      .order("last_used_at", { ascending: false })
+      .limit(50);
+    savedMappings = (maps ?? []) as SavedMapping[];
+  }
+
   const wizard = (
       <ImportWizard
         projectId={project.id}
@@ -125,6 +138,7 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
         ai={aiSource}
         targets={targets}
         supplierNames={supplierNames}
+        savedMappings={savedMappings}
         cancelHref={back}
       />
   );

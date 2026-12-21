@@ -44,3 +44,6 @@ supabase/.temp/
 # test output
 /test-results/
 /playwright-report/
+
+# real customer files for local-only import checks: NEVER commit (Smart Import)
+/test-data/private/

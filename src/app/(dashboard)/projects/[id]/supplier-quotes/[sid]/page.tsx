@@ -137,7 +137,7 @@ export default async function SupplierQuotePage({
             {items.map((i) => (
               <li key={i.id} className={`flex flex-col gap-1 border-t border-line px-4 py-3 first:border-t-0 md:grid md:items-center md:gap-4 md:first:border-t ${ITEM_COLS}`}>
                 <div className="min-w-0">
-                  <p className="font-semibold text-ink">{i.description}</p>
+                  <p className="whitespace-pre-line font-semibold text-ink">{i.description}</p>
                   {(i.item_code || i.group_name) && <p className="text-xs text-muted">{[i.item_code, i.group_name].filter(Boolean).join(" · ")}</p>}
                 </div>
                 <p className="text-sm tabular-nums text-ink md:text-right">
@@ -145,6 +145,11 @@ export default async function SupplierQuotePage({
                 </p>
                 <p className="text-sm tabular-nums text-ink md:text-right">
                   <span className="md:hidden">ราคา/หน่วย </span>{money(i.unit_price)}
+                  {i.material_unit_price !== null && i.material_unit_price !== undefined && (
+                    <span className="block text-xs text-muted" data-testid="split">
+                      วัสดุ {money(i.material_unit_price)} + แรง {money(i.labour_unit_price)}
+                    </span>
+                  )}
                 </p>
                 <p className={`text-sm tabular-nums md:text-right ${Number(i.discount_amount) > 0 ? "text-ink" : "text-muted"} ${lineDiscounts ? "" : "hidden md:block"}`}>
                   <span className="md:hidden">ส่วนลด </span>{Number(i.discount_amount) > 0 ? `-${money(i.discount_amount)}` : "-"}

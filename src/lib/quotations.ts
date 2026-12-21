@@ -32,7 +32,21 @@ export type QuotationItemInput = {
   quantity: string;
   unit_price: string;
   discount_amount: string;
+  // optional split of unit_price (Smart Import): both set and material + labour = unit_price, or both empty
+  material_unit_price?: string;
+  labour_unit_price?: string;
 };
+
+// unit price from a material / labour split, exact in satang; null when the split is empty or not two numbers
+export function splitUnitPrice(i: Pick<QuotationItemInput, "material_unit_price" | "labour_unit_price">): string | null {
+  const m = (i.material_unit_price ?? "").trim();
+  const l = (i.labour_unit_price ?? "").trim();
+  if (m === "" && l === "") return null;
+  const ms = toScaled(m, 2);
+  const ls = toScaled(l, 2);
+  if (m === "" || l === "" || ms === null || ls === null) return null;
+  return scaledToString(ms + ls, 2);
+}
 
 export type QuotationHeaderInput = {
   doc_no: string;

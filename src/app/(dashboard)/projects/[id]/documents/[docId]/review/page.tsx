@@ -12,7 +12,10 @@ import { RetryButton } from "../../RetryButton";
 
 export const dynamic = "force-dynamic";
 
-type Item = { id: string; line_no: number; item_code: string | null; description: string; unit: string | null; quantity: string; unit_price: string; discount_amount: string; line_total: string };
+type Item = {
+  id: string; line_no: number; item_code: string | null; description: string; unit: string | null; quantity: string; unit_price: string;
+  discount_amount: string; line_total: string; material_unit_price?: string | null; labour_unit_price?: string | null;
+};
 type Imported = {
   key: string;
   kind: "sales" | "supplier";
@@ -188,10 +191,11 @@ function ImportedPanel({ r }: { r: Imported }) {
           <li key={i.id} className="grid grid-cols-[24px_minmax(0,1fr)_auto] gap-x-3 border-t border-line px-3 py-2.5 first:border-t-0">
             <span className="pt-0.5 text-xs tabular-nums text-muted">{i.line_no}</span>
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-ink">{i.description}</p>
+              <p className="whitespace-pre-line text-sm font-semibold text-ink">{i.description}</p>
               <p className="text-xs tabular-nums text-muted">
                 {i.item_code && <>{i.item_code} · </>}
                 {formatQty(i.quantity)} {i.unit ?? ""} × {money(i.unit_price)}
+                {i.material_unit_price != null && <> (วัสดุ {money(i.material_unit_price)} + แรง {money(i.labour_unit_price ?? 0)})</>}
                 {Number(i.discount_amount) > 0 && <> − ส่วนลด {money(i.discount_amount)}</>}
               </p>
             </div>

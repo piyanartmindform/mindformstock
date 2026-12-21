@@ -55,6 +55,10 @@ export default async function EditQuotationPage({ params }: { params: { id: stri
           quantity: str(Number(i.quantity)),
           unit_price: str(Number(i.unit_price)),
           discount_amount: Number(i.discount_amount) ? str(Number(i.discount_amount)) : "",
+          // material / labour split (Smart Import): kept when the draft is edited
+          ...(i.material_unit_price !== null && i.material_unit_price !== undefined
+            ? { material_unit_price: str(Number(i.material_unit_price)), labour_unit_price: str(Number(i.labour_unit_price)) }
+            : {}),
         }))}
         cancelHref={detail}
       />

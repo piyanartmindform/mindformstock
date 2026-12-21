@@ -11,6 +11,7 @@ import {
   lineTotal,
   previewTotals,
   scaledToString,
+  splitUnitPrice,
   toScaled,
   vatRateScaled,
   type QuotationHeaderInput,
@@ -63,7 +64,28 @@ export function QuotationForm({
     setHeader((h) => ({ ...h, [key]: v }));
   }
   function setItem(i: number, key: keyof QuotationItemInput, v: string) {
-    setItems((list) => list.map((it, n) => (n === i ? { ...it, [key]: v } : it)));
+    setItems((list) =>
+      list.map((it, n) => {
+        if (n !== i) return it;
+        const next = { ...it, [key]: v };
+        // a split line's unit price is always material + labour
+        if (key === "material_unit_price" || key === "labour_unit_price") next.unit_price = splitUnitPrice(next) ?? next.unit_price;
+        return next;
+      })
+    );
+  }
+  const isSplit = (it: QuotationItemInput) => it.material_unit_price !== undefined;
+  function toggleSplit(i: number) {
+    setItems((list) =>
+      list.map((it, n) => {
+        if (n !== i) return it;
+        if (isSplit(it)) {
+          const { material_unit_price: _m, labour_unit_price: _l, ...rest } = it;
+          return rest; // keeps the unit price it had (material + labour)
+        }
+        return { ...it, material_unit_price: it.unit_price, labour_unit_price: "0" };
+      })
+    );
   }
   function addItem() {
     // keep the previous line's group and unit: lines are usually entered group by group
@@ -91,6 +113,12 @@ export function QuotationForm({
       const disc = toScaled(it.discount_amount, 2);
       if (disc === null || disc < zero) return `รายการที่ ${n}: ส่วนลดต้องเป็นตัวเลขไม่ติดลบ`;
       if (lineTotal(it) < 0) return `รายการที่ ${n}: ส่วนลดมากกว่ามูลค่ารายการ`;
+      if (isSplit(it)) {
+        const m = toScaled(it.material_unit_price, 2);
+        const l = toScaled(it.labour_unit_price, 2);
+        if ((it.material_unit_price ?? "").trim() === "" || (it.labour_unit_price ?? "").trim() === "" || m === null || l === null || m < zero || l < zero)
+          return `รายการที่ ${n}: ค่าวัสดุและค่าแรงต้องเป็นตัวเลขไม่ติดลบ (ใส่ 0 ได้)`;
+      }
     }
     const docDisc = toScaled(header.discount_amount, 2);
     if (docDisc === null || docDisc < zero) return "ส่วนลดท้ายเอกสารต้องเป็นตัวเลขไม่ติดลบ";
@@ -132,6 +160,7 @@ export function QuotationForm({
         unit_price: dec(it.unit_price, 2),
         discount_amount: dec(it.discount_amount, 2),
         product_id: null,
+        ...(isSplit(it) ? { material_unit_price: dec(it.material_unit_price ?? "", 2), labour_unit_price: dec(it.labour_unit_price ?? "", 2) } : {}),
       })),
     });
     const id = (data as { id?: string } | null)?.id;
@@ -283,7 +312,13 @@ export function QuotationForm({
                 </div>
                 <div className={`${field} col-span-2 row-start-2 lg:col-span-1 lg:row-start-auto`}>
                   <label htmlFor={id("desc")} className={cellLabel}>รายละเอียด *</label>
-                  <input id={id("desc")} value={it.description} onChange={(e) => setItem(i, "description", e.target.value)} className={cell} />
+                  <textarea
+                    id={id("desc")}
+                    value={it.description}
+                    onChange={(e) => setItem(i, "description", e.target.value)}
+                    rows={Math.min(6, it.description.split("\n").length)}
+                    className={`${cell} h-auto min-h-12 resize-y py-2.5 md:min-h-10 md:py-2`}
+                  />
                 </div>
                 <div className={field}>
                   <label htmlFor={id("group")} className={cellLabel}>กลุ่มงาน</label>
@@ -299,13 +334,39 @@ export function QuotationForm({
                 </div>
                 <div className={field}>
                   <label htmlFor={id("price")} className={cellLabel}>ราคา/หน่วย *</label>
-                  <input id={id("price")} inputMode="decimal" value={it.unit_price} onChange={(e) => setItem(i, "unit_price", e.target.value)} className={`${cell} lg:text-right`} />
+                  <input
+                    id={id("price")}
+                    inputMode="decimal"
+                    value={it.unit_price}
+                    readOnly={isSplit(it)}
+                    aria-describedby={isSplit(it) ? id("split") : undefined}
+                    onChange={(e) => setItem(i, "unit_price", e.target.value)}
+                    className={`${cell} lg:text-right read-only:bg-[#f7f9fb]`}
+                  />
                 </div>
                 <div className={field}>
                   <label htmlFor={id("disc")} className={cellLabel}>ส่วนลด (บาท)</label>
                   <input id={id("disc")} inputMode="decimal" value={it.discount_amount} onChange={(e) => setItem(i, "discount_amount", e.target.value)} placeholder="0" className={`${cell} lg:text-right`} />
                 </div>
                 <p className="hidden text-right text-sm font-semibold tabular-nums text-ink lg:block">{formatBaht(lineTotal(it))}</p>
+                <div id={id("split")} className="col-span-2 flex flex-wrap items-end gap-x-3 gap-y-2 lg:col-span-full lg:pl-[76px]">
+                  {isSplit(it) && (
+                    <>
+                      <div className={`${field} w-[calc(50%-6px)] lg:w-36`}>
+                        <label htmlFor={id("mat")} className="text-xs font-semibold text-muted">ค่าวัสดุ/หน่วย</label>
+                        <input id={id("mat")} inputMode="decimal" value={it.material_unit_price} onChange={(e) => setItem(i, "material_unit_price", e.target.value)} className={`${cell} text-right`} />
+                      </div>
+                      <div className={`${field} w-[calc(50%-6px)] lg:w-36`}>
+                        <label htmlFor={id("lab")} className="text-xs font-semibold text-muted">ค่าแรง/หน่วย</label>
+                        <input id={id("lab")} inputMode="decimal" value={it.labour_unit_price} onChange={(e) => setItem(i, "labour_unit_price", e.target.value)} className={`${cell} text-right`} />
+                      </div>
+                      <p className="pb-2 text-xs text-muted">ราคา/หน่วย = ค่าวัสดุ + ค่าแรง</p>
+                    </>
+                  )}
+                  <button type="button" onClick={() => toggleSplit(i)} className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[#1676a8] hover:underline md:min-h-8">
+                    {isSplit(it) ? "ไม่แยกค่าวัสดุ/ค่าแรง" : "แยกค่าวัสดุ/ค่าแรง"}
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => removeItem(i)}

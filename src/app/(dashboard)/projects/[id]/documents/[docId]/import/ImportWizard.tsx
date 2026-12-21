@@ -1,10 +1,12 @@
 "use client";
 
 // Excel/CSV (or a PDF/photo reader result) -> DRAFT. Everything happens in the browser until "สร้างฉบับร่าง": read
-// the file, pick the sheet and header row, map columns (suggested, never forced), review every row, then the database
-// creates the draft with its own validation and totals. A reader result is turned into the same kind of table, so it
-// gets the same review. purpose "sales" -> sales quotation (import_quotation_from_document); "supplier" -> supplier
-// price, a cost that never counts as sales value (import_supplier_quote_from_document).
+// the file, pick the sheet, the table (header rows, columns, last row), map columns (suggested or from a saved
+// mapping, never forced), review every row, then the database creates the draft with its own validation and totals.
+// Totals printed in the file are compared and the difference explained, never adjusted. A reader result is turned
+// into the same kind of table, so it gets the same review. purpose "sales" -> sales quotation
+// (import_quotation_from_document); "supplier" -> supplier price, a cost that never counts as sales value
+// (import_supplier_quote_from_document).
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -19,13 +21,25 @@ import {
   TOTAL_LABEL,
   buildRows,
   colName,
+  combinedHeader,
+  explainTotals,
   findDocumentTotals,
+  headerFingerprint,
+  matchSavedMapping,
   numberHint,
   parseNumber,
-  suggestHeaderRow,
+  parsePercent,
+  percentOf,
+  rowWidth,
+  sha256Hex,
   suggestMapping,
+  suggestTable,
+  toSpec,
   type FieldKey,
   type Mapping,
+  type MappingSpec,
+  type RowOverride,
+  type TableSpec,
   type TotalKey,
 } from "@/lib/importMapping";
 import { VAT_MODE_LABEL, formatBaht, formatQty, lineTotal, previewTotals, scaledToString, toScaled, vatRateScaled, type VatMode } from "@/lib/quotations";
@@ -33,12 +47,20 @@ import { btnPrimary, btnSecondary } from "../../../../ui";
 
 export type ImportTarget = { baseId: string | null; label: string; blocked: string | null };
 export type ImportPurpose = "sales" | "supplier";
+export type SavedMapping = { id: string; header_hash: string; spec: MappingSpec; use_count: number };
 
 const control =
   "h-12 w-full rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4] disabled:bg-[#f7f9fb] disabled:text-muted";
 const label = "text-[13px] font-semibold text-ink md:text-xs";
 const section = "rounded-[14px] border border-line bg-white p-4";
 const stepTitle = "mb-0.5 text-base font-bold text-ink md:text-sm";
+
+type CheckKey = TotalKey | "gross";
+const CHECK_LABEL: Record<CheckKey, string> = { gross: "ยอดก่อนส่วนลดท้ายบิล", ...TOTAL_LABEL };
+const OVERRIDE_LABEL: Record<RowOverride, string> = { heading: "หัวข้อหมวด", continuation: "ต่อรายละเอียดบรรทัดบน", skip: "ไม่นำเข้า" };
+const PRICE_FIELDS: FieldKey[] = ["unit_price", "material_unit_price", "labour_unit_price", "line_total"];
+const ZERO = BigInt(0);
+const EMPTY_TABLE: TableSpec = { headerRow: 0, headerRows: 1, colFrom: 0, colTo: 0, rowTo: null };
 
 export function ImportWizard({
   projectId,
@@ -47,6 +69,7 @@ export function ImportWizard({
   ai,
   targets,
   supplierNames,
+  savedMappings,
   cancelHref,
 }: {
   projectId: string;
@@ -55,15 +78,22 @@ export function ImportWizard({
   ai: { extractionId: string; model: string; result: AiResult } | null; // set for a PDF/photo reader result
   targets: ImportTarget[];
   supplierNames: string[];
+  savedMappings: SavedMapping[]; // admin's saved layouts for this purpose: structure only, no labels or prices
   cancelHref: string;
 }) {
   const router = useRouter();
   const [sheets, setSheets] = useState<Sheet[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [sheetIdx, setSheetIdx] = useState(0);
-  const [headerRow, setHeaderRow] = useState(0);
+  const [table, setTable] = useState<TableSpec>(EMPTY_TABLE);
   const [mapping, setMapping] = useState<Mapping>({});
+  const [cutAfter, setCutAfter] = useState<number | null>(null);
+  const [savedMatch, setSavedMatch] = useState<SavedMapping | null>(null);
+  const [saved, setSaved] = useState<SavedMapping[]>(savedMappings);
+  const [saveMapping, setSaveMapping] = useState(true);
+  const [overrides, setOverrides] = useState<Record<number, RowOverride>>({});
   const [excluded, setExcluded] = useState<Set<number>>(new Set());
+  const [onlyIssues, setOnlyIssues] = useState(false);
   const [target, setTarget] = useState<string>("new"); // "new" or a base quotation id
   const [seriesName, setSeriesName] = useState(doc.fileName.replace(/\.[^.]+$/, "").slice(0, 80));
   const aiHeader = ai?.result.header ?? {};
@@ -75,25 +105,48 @@ export function ImportWizard({
   const [vatMode, setVatMode] = useState<VatMode>(aiHeader.vat_mode ?? (isSupplier ? "none" : "exclusive"));
   const [vatRate, setVatRate] = useState(aiHeader.vat_rate && aiHeader.vat_mode !== "none" ? aiHeader.vat_rate : "7");
   const [docDiscount, setDocDiscount] = useState("");
+  const [discMode, setDiscMode] = useState<"amount" | "percent">("amount");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [doneHref, setDoneHref] = useState(""); // draft made, but saving the mapping failed: let the user go on
   // one id per visit: sending again after a dropped connection returns the draft already made, never a second one
   const [requestId] = useState(() => crypto.randomUUID());
-  const [srcTotals, setSrcTotals] = useState<Record<TotalKey, string>>({ subtotal: "", vat: "", total: "" });
+  const [srcTotals, setSrcTotals] = useState<Record<CheckKey, string>>({ gross: "", subtotal: "", vat: "", total: "" });
   const [ackMismatch, setAckMismatch] = useState(false);
 
   // money in the document's currency: a supplier price is shown as quoted, never converted
   const money = (n: number | string) => (isSupplier ? formatMoney(n, currency) : formatBaht(n));
+
+  // a saved layout first (the header may have moved a few rows), else the system's guess
+  async function autoTable(s: Sheet | undefined, pool: SavedMapping[]) {
+    const rows = s?.rows ?? [];
+    const merges = s?.merges ?? [];
+    const hit = pool.length ? await matchSavedMapping(rows, merges, pool) : null;
+    if (hit) {
+      setTable(hit.table);
+      setMapping(hit.mapping);
+      setCutAfter(null);
+      setSavedMatch(hit.saved);
+    } else {
+      const g = suggestTable(rows, merges);
+      setTable(g.table);
+      setMapping(g.mapping);
+      setCutAfter(g.cutAfter);
+      setSavedMatch(null);
+    }
+    setOverrides({});
+    setExcluded(new Set());
+  }
 
   // 1) read the stored file (or take the reader result as a ready-made table)
   useEffect(() => {
     let cancelled = false;
     if (ai) {
       const rows = aiResultToRows(ai.result);
-      setSheets([{ name: "ผลการอ่าน", rows, notes: [] }]);
+      setSheets([{ name: "ผลการอ่าน", rows, notes: [], merges: [] }]);
       setSheetIdx(0);
-      setHeaderRow(0);
-      setMapping(suggestMapping(rows[0]));
+      setTable({ headerRow: 0, headerRows: 1, colFrom: 0, colTo: Math.max(0, rowWidth(rows, 0) - 1), rowTo: null });
+      setMapping(suggestMapping(rows[0] ?? []));
       return;
     }
     (async () => {
@@ -104,11 +157,10 @@ export function ImportWizard({
         const read = await readSpreadsheet(doc.kind as "xlsx" | "csv", await data.arrayBuffer());
         if (cancelled) return;
         const first = Math.max(0, read.findIndex((s) => s.rows.length > 0));
-        const h = suggestHeaderRow(read[first]?.rows ?? []);
+        await autoTable(read[first], savedMappings);
+        if (cancelled) return;
         setSheets(read);
         setSheetIdx(first);
-        setHeaderRow(h);
-        setMapping(suggestMapping(read[first]?.rows[h] ?? []));
       } catch (e) {
         if (!cancelled) setLoadError(e instanceof SheetError ? e.message : `อ่านไฟล์ไม่สำเร็จ: ${(e as Error).message}`);
       }
@@ -116,49 +168,102 @@ export function ImportWizard({
     return () => {
       cancelled = true;
     };
+    // savedMappings is the server's list for this page; later changes go through `saved`
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.path, doc.kind, ai]);
 
-  function pickSheet(all: Sheet[], i: number) {
-    setSheetIdx(i);
-    const h = suggestHeaderRow(all[i]?.rows ?? []);
-    pickHeader(all[i]?.rows ?? [], h);
-  }
-  function pickHeader(rows: string[][], h: number) {
-    setHeaderRow(h);
-    setMapping(suggestMapping(rows[h] ?? []));
-    setExcluded(new Set());
-  }
-
-  const rows = useMemo(() => sheets?.[sheetIdx]?.rows ?? [], [sheets, sheetIdx]);
-  const header = rows[headerRow] ?? [];
-  const width = Math.max(0, ...rows.slice(headerRow, headerRow + 50).map((r) => r.length));
-  const columns = Array.from({ length: width }, (_, i) => ({ i, text: `${colName(i)}${header[i] ? ` · ${header[i]}` : ""}` }));
-  const mappingOk = mapping.description !== undefined && mapping.unit_price !== undefined;
-  const parsed = useMemo(() => (mappingOk ? buildRows(rows, headerRow, mapping) : []), [rows, headerRow, mapping, mappingOk]);
+  const sheet = sheets?.[sheetIdx];
+  const rows = useMemo(() => sheet?.rows ?? [], [sheet]);
+  const merges = useMemo(() => sheet?.merges ?? [], [sheet]);
+  const width = Math.max(1, rowWidth(rows, table.headerRow));
+  const labels = useMemo(() => combinedHeader(rows, merges, { ...table, colFrom: 0, colTo: width - 1 }), [rows, merges, table, width]);
+  const colText = (i: number) => `${colName(i)}${labels[i] ? ` · ${labels[i]}` : ""}`.slice(0, 80);
+  const columns = Array.from({ length: table.colTo - table.colFrom + 1 }, (_, k) => table.colFrom + k).map((i) => ({ i, text: colText(i) }));
+  const mappingOk = mapping.description !== undefined && PRICE_FIELDS.some((k) => mapping[k] !== undefined);
+  const opts = useMemo(
+    () => ({ headerRows: table.headerRows, colFrom: table.colFrom, colTo: table.colTo, rowTo: table.rowTo, overrides }),
+    [table, overrides]
+  );
+  const parsed = useMemo(() => (mappingOk ? buildRows(rows, table.headerRow, mapping, opts) : []), [rows, table.headerRow, mapping, mappingOk, opts]);
   const included = parsed.filter((r) => r.item && !excluded.has(r.rowNo));
   const items = included.map((r) => r.item!);
-  const skipped = parsed.filter((r) => !r.item);
-  const totals = previewTotals({ vat_mode: vatMode, vat_rate: vatRate, discount_amount: docDiscount }, items);
+  const skipped = parsed.filter((r) => !r.item && r.kind !== "continuation");
+  const tail = parsed.filter((r) => r.kind === "ignored" && r.note?.startsWith("ท้ายตาราง"));
+  const body = parsed.filter((r) => !tail.includes(r));
+  const shown = onlyIssues ? body.filter((r) => r.kind === "invalid" || r.detected || (r.kind === "item" && r.note)) : body;
   const chosen = targets.find((t) => t.baseId === target);
 
+  // bill discount: baht, or % of the lines' total (converted here; the database stores baht)
+  const grossSatang = items.reduce((s, i) => s + (toScaled(lineTotal(i).toFixed(2), 2) as bigint), ZERO);
+  const pctValue = discMode === "percent" ? parsePercent(docDiscount.trim()) : "";
+  const discountSatang: bigint | null =
+    discMode === "percent"
+      ? docDiscount.trim() === ""
+        ? ZERO
+        : pctValue && Number(pctValue) >= 0 && Number(pctValue) <= 100
+          ? percentOf(grossSatang, pctValue)
+          : null
+      : toScaled(docDiscount, 2);
+  const discountText = scaledToString(discountSatang ?? ZERO, 2);
+  const totals = previewTotals({ vat_mode: vatMode, vat_rate: vatRate, discount_amount: discountText }, items);
+
   // totals printed in the file (prefilled from its summary rows, editable) vs the totals computed here
-  const detected = useMemo(() => findDocumentTotals(rows, headerRow, mapping, parsed), [rows, headerRow, mapping, parsed]);
+  const detected = useMemo(() => findDocumentTotals(rows, table.headerRow, mapping, parsed, opts), [rows, table.headerRow, mapping, parsed, opts]);
   const detectedKey = JSON.stringify(detected);
   useEffect(() => {
     const d = JSON.parse(detectedKey) as ReturnType<typeof findDocumentTotals>;
-    setSrcTotals({ subtotal: d.subtotal?.value ?? "", vat: d.vat?.value ?? "", total: d.total?.value ?? "" });
+    setSrcTotals({ gross: d.gross?.value ?? "", subtotal: d.subtotal?.value ?? "", vat: d.vat?.value ?? "", total: d.total?.value ?? "" });
+    if (d.discount) {
+      setDiscMode(d.discount.percent ? "percent" : "amount");
+      setDocDiscount(d.discount.percent ?? d.discount.value);
+    }
   }, [detectedKey]);
-  const computed: Record<TotalKey, number> = { subtotal: totals.subtotal, vat: totals.vat, total: totals.total };
-  const checks = (Object.keys(TOTAL_LABEL) as TotalKey[]).map((key) => {
+  const sat = (n: number) => toScaled(n.toFixed(2), 2) as bigint;
+  const computed: Record<CheckKey, number> = { gross: totals.gross, subtotal: totals.subtotal, vat: totals.vat, total: totals.total };
+  const checkKeys: CheckKey[] = [...(detected.gross || srcTotals.gross ? (["gross"] as const) : []), "subtotal", "vat", "total"];
+  const checks = checkKeys.map((key) => {
     const raw = srcTotals[key].trim();
     const value = raw === "" ? "" : parseNumber(raw);
     const doc = value ? toScaled(value, 2) : null;
-    const ours = toScaled(computed[key].toFixed(2), 2) as bigint;
+    const ours = sat(computed[key]);
     return { key, raw, invalid: value === null, doc, ours, diff: doc === null ? null : ours - doc };
   });
-  const mismatches = checks.filter((c) => c.diff !== null && c.diff !== BigInt(0));
+  const mismatches = checks.filter((c) => c.diff !== null && c.diff !== ZERO);
   const mismatchKey = mismatches.map((c) => `${c.key}:${c.diff}`).join(",");
   useEffect(() => setAckMismatch(false), [mismatchKey]);
+  const reasons = mismatches.length
+    ? explainTotals(parsed, excluded, {
+        vatMode,
+        vatRate,
+        ours: { gross: sat(totals.gross), subtotal: sat(totals.subtotal), vat: sat(totals.vat), total: sat(totals.total) },
+        doc: Object.fromEntries(checks.filter((c) => c.doc !== null).map((c) => [c.key, c.doc!])),
+        discount: discountSatang ?? ZERO,
+      })
+    : {};
+
+  // ---- changing the table -----------------------------------------------------------------------------------
+  function retable(next: TableSpec, remap: boolean) {
+    setTable(next);
+    setSavedMatch(null);
+    setCutAfter(null);
+    if (remap) setMapping(suggestMapping(combinedHeader(rows, merges, next)));
+    else
+      setMapping((m) => {
+        const kept: Mapping = {};
+        for (const k of Object.keys(m) as FieldKey[]) if (m[k]! >= next.colFrom && m[k]! <= next.colTo) kept[k] = m[k];
+        return kept;
+      });
+    setOverrides({});
+    setExcluded(new Set());
+  }
+  function pickSheet(i: number) {
+    setSheetIdx(i);
+    void autoTable(sheets?.[i], saved);
+  }
+  function pickHeader(h: number) {
+    const w = Math.max(1, rowWidth(rows, h));
+    retable({ ...table, headerRow: h, colFrom: 0, colTo: w - 1, rowTo: table.rowTo !== null && table.rowTo > h ? table.rowTo : null }, true);
+  }
 
   function setField(key: FieldKey, value: string) {
     setMapping((m) => {
@@ -172,11 +277,37 @@ export function ImportWizard({
       }
       return next;
     });
+    setSavedMatch(null);
+    setExcluded(new Set());
+  }
+
+  function setOverride(rowNo: number, v: string) {
+    setOverrides((o) => {
+      const n = { ...o };
+      if (v === "") delete n[rowNo];
+      else n[rowNo] = v as RowOverride;
+      return n;
+    });
+  }
+
+  async function stopUsingSaved() {
+    if (!savedMatch) return;
+    const { error: e } = await createClient().rpc("archive_import_mapping", { p_id: savedMatch.id });
+    if (e) return setError(`เลิกใช้ Mapping ไม่สำเร็จ: ${friendlyDbError(e)}`);
+    const pool = saved.filter((s) => s.id !== savedMatch.id);
+    setSaved(pool);
+    setSaveMapping(false);
+    const g = suggestTable(rows, merges);
+    setTable(g.table);
+    setMapping(g.mapping);
+    setCutAfter(g.cutAfter);
+    setSavedMatch(null);
+    setOverrides({});
     setExcluded(new Set());
   }
 
   function validate(): string {
-    if (!mappingOk) return "กรุณาเลือกคอลัมน์ รายละเอียด และ ราคาต่อหน่วย";
+    if (!mappingOk) return "กรุณาเลือกคอลัมน์ รายละเอียด และ ราคาต่อหน่วย (หรือ ค่าวัสดุ/ค่าแรง หรือ จำนวนเงิน)";
     if (!items.length) return "ไม่มีรายการที่นำเข้าได้ — ตรวจแถวหัวตารางและการจับคู่คอลัมน์";
     if (isSupplier) {
       if (!supplierName.trim()) return "กรุณากรอกชื่อ Supplier";
@@ -186,30 +317,32 @@ export function ImportWizard({
       if (!docNo.trim()) return "กรุณากรอกเลขที่เอกสาร";
     } else if (!chosen || chosen.blocked) return chosen?.blocked ?? "กรุณาเลือกชุดใบเสนอราคา";
     if (vatRateScaled({ vat_mode: vatMode, vat_rate: vatRate }) === null) return "อัตรา VAT ต้องเป็นตัวเลข 0–100";
-    const disc = toScaled(docDiscount, 2);
-    if (disc === null || disc < BigInt(0)) return "ส่วนลดท้ายเอกสารต้องเป็นตัวเลขไม่ติดลบ";
-    if (Number(disc) / 100 > totals.gross) return "ส่วนลดท้ายเอกสารมากกว่ายอดรวมรายการ";
+    if (discountSatang === null || discountSatang < ZERO)
+      return discMode === "percent" ? "ส่วนลดท้ายเอกสารต้องเป็น % ระหว่าง 0–100" : "ส่วนลดท้ายเอกสารต้องเป็นตัวเลขไม่ติดลบ";
+    if (discountSatang > grossSatang) return "ส่วนลดท้ายเอกสารมากกว่ายอดรวมรายการ";
     const bad = checks.find((c) => c.invalid);
-    if (bad) return `${TOTAL_LABEL[bad.key]}ในเอกสารต้นฉบับ "${bad.raw}" ไม่ใช่ตัวเลข${numberHint(bad.raw)}`;
+    if (bad) return `${CHECK_LABEL[bad.key]}ในเอกสารต้นฉบับ "${bad.raw}" ไม่ใช่ตัวเลข${numberHint(bad.raw)}`;
     if (mismatches.length && !ackMismatch) return "ยอดไม่ตรงกับเอกสารต้นฉบับ — ตรวจรายการ แล้วติ๊กยืนยันก่อนนำเข้า";
     return "";
   }
 
   async function submit() {
-    if (saving) return;
+    if (saving || doneHref) return;
     const msg = validate();
     setError(msg);
     if (msg) return;
     setSaving(true);
-    const dec = (v: string, dp: number) => scaledToString(toScaled(v, dp) ?? BigInt(0), dp);
+    const dec = (v: string, dp: number) => scaledToString(toScaled(v, dp) ?? ZERO, dp);
     const mapped = Object.fromEntries(
-      (Object.keys(mapping) as FieldKey[]).map((k) => [k, `${colName(mapping[k]!)}${header[mapping[k]!] ? ` (${header[mapping[k]!]})` : ""}`])
+      (Object.keys(mapping) as FieldKey[]).map((k) => [k, `${colName(mapping[k]!)}${labels[mapping[k]!] ? ` (${labels[mapping[k]!]})` : ""}`])
     );
     const warnings = [
       ...(ai?.result.mock ? ["ข้อมูลจำลอง (Mock) — ไม่ได้อ่านจากไฟล์จริง ใช้ทดสอบขั้นตอนเท่านั้น"] : []),
       ...included.filter((r) => r.note).map((r) => `แถว ${r.rowNo}: ${r.note}`),
       ...skipped.filter((r) => r.kind === "invalid").map((r) => `แถว ${r.rowNo}: ${r.note} — ไม่นำเข้า`),
       ...parsed.filter((r) => r.item && excluded.has(r.rowNo)).map((r) => `แถว ${r.rowNo}: ผู้ใช้เลือกไม่นำเข้า`),
+      ...Object.entries(overrides).map(([n, v]) => `แถว ${n}: ผู้ใช้กำหนดเป็น ${OVERRIDE_LABEL[v]}`),
+      ...(discMode === "percent" && discountSatang ? [`ส่วนลดท้ายเอกสาร ${pctValue}% = ${discountText}`] : []),
     ];
     const common = {
       p_document_id: doc.id,
@@ -221,30 +354,40 @@ export function ImportWizard({
         quantity: dec(it.quantity, 3),
         unit_price: dec(it.unit_price, 2),
         discount_amount: dec(it.discount_amount, 2),
+        ...(it.material_unit_price !== undefined && it.labour_unit_price !== undefined
+          ? { material_unit_price: dec(it.material_unit_price, 2), labour_unit_price: dec(it.labour_unit_price, 2) }
+          : {}),
       })),
       p_source: ai
         ? { file_name: doc.fileName, reader: ai.model, mock: !!ai.result.mock, rows_read: parsed.length, rows_imported: items.length }
         : {
             file_name: doc.fileName,
-            sheet: sheets?.[sheetIdx]?.name,
-            header_row: headerRow + 1,
+            sheet: sheet?.name,
+            header_row: table.headerRow + 1,
+            header_rows: table.headerRows,
+            columns: `${colName(table.colFrom)}-${colName(table.colTo)}`,
+            ...(table.rowTo !== null ? { last_row: table.rowTo + 1 } : {}),
             mapping: mapped,
+            saved_mapping: !!savedMatch,
             rows_read: parsed.length,
             rows_imported: items.length,
           },
       p_warnings: warnings,
       // the database recomputes the totals itself, compares them with these and keeps the result for later review
-      p_document_totals: Object.fromEntries(checks.filter((c) => c.doc !== null).map((c) => [c.key, scaledToString(c.doc!, 2)])),
+      p_document_totals: Object.fromEntries(
+        checks.filter((c) => c.doc !== null && c.key !== "gross").map((c) => [c.key, scaledToString(c.doc!, 2)])
+      ),
       p_request_id: requestId,
       p_extraction_id: ai?.extractionId ?? null,
     };
-    const vat = { vat_mode: vatMode, vat_rate: vatMode === "none" ? "0" : dec(vatRate, 2), discount_amount: dec(docDiscount, 2) };
+    const vat = { vat_mode: vatMode, vat_rate: vatMode === "none" ? "0" : dec(vatRate, 2), discount_amount: discountText };
+    const supabase = createClient();
     const { data, error: rpcError } = isSupplier
-      ? await createClient().rpc("import_supplier_quote_from_document", {
+      ? await supabase.rpc("import_supplier_quote_from_document", {
           ...common,
           p_header: { supplier_name: supplierName.trim(), doc_no: docNo.trim(), doc_date: docDate || null, currency, ...vat },
         })
-      : await createClient().rpc("import_quotation_from_document", {
+      : await supabase.rpc("import_quotation_from_document", {
           ...common,
           p_base_quotation_id: target === "new" ? null : target,
           p_series_name: target === "new" ? seriesName.trim() : null,
@@ -257,7 +400,22 @@ export function ImportWizard({
       setError(rpcError ? friendlyDbError(rpcError) : "นำเข้าไม่สำเร็จ");
       return;
     }
-    router.push(isSupplier ? `/projects/${projectId}/supplier-quotes/${id}?imported=1` : `/projects/${projectId}/quotes/${id}?imported=1`);
+    const href = isSupplier ? `/projects/${projectId}/supplier-quotes/${id}?imported=1` : `/projects/${projectId}/quotes/${id}?imported=1`;
+    // the layout only (header position, column letters): never labels, customer data or prices
+    if (!ai && saveMapping) {
+      const { error: mapError } = await supabase.rpc("save_import_mapping", {
+        p_purpose: purpose,
+        p_header_hash: await sha256Hex(headerFingerprint(rows, merges, table)),
+        p_spec: toSpec(table, mapping),
+      });
+      if (mapError) {
+        setSaving(false);
+        setDoneHref(href);
+        setError(`สร้างฉบับร่างแล้ว แต่บันทึก Mapping ไม่สำเร็จ: ${friendlyDbError(mapError)}`);
+        return;
+      }
+    }
+    router.push(href);
   }
 
   let step = 0; // steps are numbered as shown (a reader result has no sheet/column steps)
@@ -273,6 +431,27 @@ export function ImportWizard({
     );
   if (!sheets) return <p role="status" className="rounded-[12px] border border-line bg-white p-4 text-sm text-muted">กำลังอ่านไฟล์ {doc.fileName}…</p>;
   const currencyChoices = CURRENCIES.includes(currency) ? CURRENCIES : [currency, ...CURRENCIES];
+  const basic = FIELDS.filter((f) => !f.advanced);
+  const advanced = FIELDS.filter((f) => f.advanced);
+  const advancedOpen = advanced.some((f) => mapping[f.key] !== undefined);
+  const allCols = Array.from({ length: width }, (_, i) => i);
+  const lastRow = rows.length;
+
+  const fieldSelect = (f: (typeof FIELDS)[number]) => (
+    <div key={f.key} className="flex min-w-0 flex-col gap-1">
+      <label htmlFor={`map-${f.key}`} className={label}>
+        {f.label}
+        {f.required && " *"}
+      </label>
+      <select id={`map-${f.key}`} value={mapping[f.key] ?? ""} onChange={(e) => setField(f.key, e.target.value)} className={control}>
+        <option value="">— ไม่ใช้ —</option>
+        {columns.map((c) => (
+          <option key={c.i} value={c.i}>{c.text}</option>
+        ))}
+      </select>
+      {f.hint && <p className="text-xs text-muted">{f.hint}</p>}
+    </div>
+  );
 
   return (
     <div className="space-y-4 pb-28 md:pb-0">
@@ -291,15 +470,21 @@ export function ImportWizard({
 
       {!ai && (
       <>
-      {/* 1. sheet + header row */}
+      {/* 1. sheet + table */}
       <section className={section} aria-labelledby="step1">
         <h2 id="step1" className={stepTitle}>{++step}. ตารางในไฟล์</h2>
-        <p className="mb-3 text-xs text-muted">{doc.fileName} · เลือกแถวที่เป็นหัวคอลัมน์ ระบบเดาให้แล้ว เปลี่ยนได้</p>
+        <p className="mb-3 text-xs text-muted">{doc.fileName} · ระบบหาหัวตารางและช่วงคอลัมน์ให้แล้ว เปลี่ยนได้ทุกช่อง</p>
+        {savedMatch && (
+          <div className="mb-3 flex flex-col gap-2 rounded-[9px] border border-[#bfe3f5] bg-[#eef8fd] px-3 py-2 text-sm text-[#0f5f86] sm:flex-row sm:items-center sm:justify-between" data-testid="saved-mapping">
+            <p>ใช้ Mapping ที่บันทึกไว้ของไฟล์รูปแบบนี้ (ใช้แล้ว {savedMatch.use_count} ครั้ง) — ตรวจแล้วแก้ได้</p>
+            <button type="button" onClick={stopUsingSaved} className={`${btnSecondary} shrink-0`}>เลิกใช้ Mapping นี้</button>
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {sheets.length > 1 && (
             <div className="flex min-w-0 flex-col gap-1">
               <label htmlFor="imp-sheet" className={label}>ชีต</label>
-              <select id="imp-sheet" value={sheetIdx} onChange={(e) => pickSheet(sheets, Number(e.target.value))} className={control}>
+              <select id="imp-sheet" value={sheetIdx} onChange={(e) => pickSheet(Number(e.target.value))} className={control}>
                 {sheets.map((s, i) => (
                   <option key={i} value={i}>{s.name} ({s.rows.length} แถว)</option>
                 ))}
@@ -308,19 +493,62 @@ export function ImportWizard({
           )}
           <div className="flex min-w-0 flex-col gap-1 lg:col-span-2">
             <label htmlFor="imp-header" className={label}>แถวหัวคอลัมน์</label>
-            <select id="imp-header" value={headerRow} onChange={(e) => pickHeader(rows, Number(e.target.value))} className={control}>
-              {rows.slice(0, 30).map((r, i) => (
+            <select id="imp-header" value={table.headerRow} onChange={(e) => pickHeader(Number(e.target.value))} className={control}>
+              {rows.slice(0, 60).map((r, i) => (
                 <option key={i} value={i}>
                   แถว {i + 1}: {r.filter(Boolean).slice(0, 4).join(" | ").slice(0, 60) || "(ว่าง)"}
                 </option>
               ))}
             </select>
           </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor="imp-header-rows" className={label}>หัวตารางกี่แถว</label>
+            <select id="imp-header-rows" value={table.headerRows} onChange={(e) => retable({ ...table, headerRows: Number(e.target.value) }, true)} className={control}>
+              {[1, 2, 3].map((n) => (
+                <option key={n} value={n}>{n} แถว{n > 1 ? ` (แถว ${table.headerRow + 1}–${table.headerRow + n})` : ""}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor="imp-col-from" className={label}>ตั้งแต่คอลัมน์</label>
+            <select id="imp-col-from" value={table.colFrom} onChange={(e) => retable({ ...table, colFrom: Math.min(Number(e.target.value), table.colTo) }, false)} className={control}>
+              {allCols.map((i) => (
+                <option key={i} value={i}>{colText(i)}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor="imp-col-to" className={label}>ถึงคอลัมน์</label>
+            <select id="imp-col-to" value={table.colTo} onChange={(e) => retable({ ...table, colTo: Math.max(Number(e.target.value), table.colFrom) }, false)} className={control}>
+              {allCols.map((i) => (
+                <option key={i} value={i}>{colText(i)}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex min-w-0 flex-col gap-1">
+            <label htmlFor="imp-row-to" className={label}>ถึงแถว (ไม่บังคับ)</label>
+            <input
+              id="imp-row-to"
+              inputMode="numeric"
+              value={table.rowTo === null ? "" : String(table.rowTo + 1)}
+              onChange={(e) => {
+                const n = Number(e.target.value.replace(/\D/g, ""));
+                setTable((t) => ({ ...t, rowTo: n > t.headerRow + t.headerRows ? Math.min(n, lastRow) - 1 : null }));
+              }}
+              placeholder={`อัตโนมัติ (สิ้นสุดที่ยอดรวม หรือแถว ${lastRow})`}
+              className={control}
+            />
+          </div>
         </div>
+        {cutAfter !== null && (
+          <p className="mt-3 text-xs text-muted" data-testid="col-cut">
+            ใช้ถึงคอลัมน์ {colName(cutAfter)} — คอลัมน์ทางขวามีหัวซ้ำหรือเป็นต้นทุน จึงไม่นำเข้า (เปลี่ยนได้ที่ “ถึงคอลัมน์”)
+          </p>
+        )}
         {rows.length === 0 && <p className="mt-3 text-sm text-[#b2433d]">ชีตนี้ไม่มีข้อมูล</p>}
-        {(sheets[sheetIdx]?.notes.length ?? 0) > 0 && (
+        {(sheet?.notes.length ?? 0) > 0 && (
           <ul className="mt-3 list-disc space-y-0.5 rounded-[9px] bg-[#fff8e8] py-2 pl-7 pr-3 text-xs text-[#6b4a07]">
-            {sheets[sheetIdx].notes.map((n, i) => (
+            {sheet!.notes.map((n, i) => (
               <li key={i}>{n}</li>
             ))}
           </ul>
@@ -331,23 +559,17 @@ export function ImportWizard({
       <section className={section} aria-labelledby="step2">
         <h2 id="step2" className={stepTitle}>{++step}. จับคู่คอลัมน์</h2>
         <p className="mb-3 text-xs text-muted">ไม่ต้องใช้แบบฟอร์มเดียวกันทุกไฟล์ — เลือกว่าคอลัมน์ไหนคือข้อมูลอะไร (* จำเป็น)</p>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {FIELDS.map((f) => (
-            <div key={f.key} className="flex min-w-0 flex-col gap-1">
-              <label htmlFor={`map-${f.key}`} className={label}>
-                {f.label}
-                {f.required && " *"}
-              </label>
-              <select id={`map-${f.key}`} value={mapping[f.key] ?? ""} onChange={(e) => setField(f.key, e.target.value)} className={control}>
-                <option value="">— ไม่ใช้ —</option>
-                {columns.map((c) => (
-                  <option key={c.i} value={c.i}>{c.text}</option>
-                ))}
-              </select>
-              {f.hint && <p className="text-xs text-muted">{f.hint}</p>}
-            </div>
-          ))}
-        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">{basic.map(fieldSelect)}</div>
+        <details className="mt-4 rounded-[11px] border border-line px-3 py-2" open={advancedOpen || undefined}>
+          <summary className="cursor-pointer py-1 text-sm font-semibold text-ink">ค่าวัสดุ / ค่าแรง และส่วนลด %</summary>
+          <p className="mb-3 mt-1 text-xs text-muted">ใช้เมื่อไฟล์แยกค่าวัสดุและค่าแรง (ราคาต่อหน่วย = ค่าวัสดุ + ค่าแรง) หรือมีส่วนลดเป็น %</p>
+          <div className="grid grid-cols-1 gap-3 pb-2 sm:grid-cols-2 lg:grid-cols-4">{advanced.map(fieldSelect)}</div>
+        </details>
+        <label className="mt-4 flex min-h-[44px] cursor-pointer items-center gap-2 text-sm text-ink md:min-h-9">
+          <input type="checkbox" checked={saveMapping} onChange={(e) => setSaveMapping(e.target.checked)} className="h-5 w-5 accent-[#2B9ED4]" />
+          บันทึก Mapping นี้ไว้ใช้กับไฟล์รูปแบบเดียวกัน
+        </label>
+        <p className="pl-7 text-xs text-muted">เก็บเฉพาะตำแหน่งหัวตารางและตัวอักษรคอลัมน์ — ไม่เก็บชื่อลูกค้า รายการ หรือราคา</p>
       </section>
       </>
       )}
@@ -363,13 +585,20 @@ export function ImportWizard({
           )}
         </div>
         {!mappingOk ? (
-          <p className="text-sm text-muted">เลือกคอลัมน์ รายละเอียด และ ราคาต่อหน่วย ก่อน</p>
+          <p className="text-sm text-muted">เลือกคอลัมน์ รายละเอียด และ ราคาต่อหน่วย ก่อน (หรือ ค่าวัสดุ/ค่าแรง หรือ จำนวนเงิน)</p>
         ) : parsed.length === 0 ? (
           <p className="text-sm text-muted">ไม่พบแถวข้อมูลใต้หัวคอลัมน์ — ลองเลือกแถวหัวคอลัมน์ใหม่</p>
         ) : (
+          <>
+          <label className="mb-2 flex min-h-[44px] cursor-pointer items-center gap-2 text-sm text-ink md:min-h-9">
+            <input type="checkbox" checked={onlyIssues} onChange={(e) => setOnlyIssues(e.target.checked)} className="h-5 w-5 accent-[#2B9ED4]" />
+            แสดงเฉพาะแถวที่ต้องตรวจ
+          </label>
+          {shown.length === 0 && <p className="text-sm text-muted">ไม่มีแถวที่ต้องตรวจ</p>}
           <ul className="divide-y divide-line overflow-hidden rounded-[11px] border border-line">
-            {parsed.map((r) => {
+            {shown.map((r) => {
               const on = !!r.item && !excluded.has(r.rowNo);
+              const textRow = !r.item && (r.kind === "heading" || r.kind === "continuation" || !!overrides[r.rowNo] || !!r.detected);
               return (
                 <li
                   key={r.rowNo}
@@ -393,22 +622,29 @@ export function ImportWizard({
                         className="h-5 w-5 accent-[#2B9ED4]"
                       />
                     ) : (
-                      <span aria-hidden className="inline-block h-5 w-5 text-center text-muted">–</span>
+                      <span aria-hidden className="inline-block h-5 w-5 text-center text-muted">{r.kind === "continuation" ? "↳" : "–"}</span>
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-col gap-1 lg:flex-row lg:items-baseline lg:justify-between lg:gap-4">
-                      <p className={`min-w-0 break-words text-sm ${r.item ? "font-semibold text-ink" : "text-muted"}`}>
-                        <span className="mr-2 font-mono text-xs text-muted">แถว {r.rowNo}</span>
-                        {r.item ? r.item.description : r.cells[mapping.description ?? -1] || r.cells.filter(Boolean).join(" · ")}
+                      <p className={`min-w-0 whitespace-pre-line break-words text-sm ${r.item ? "font-semibold text-ink" : r.kind === "heading" ? "font-semibold text-[#137bab]" : "text-muted"}`}>
+                        <span className="mr-2 font-mono text-xs font-normal text-muted">แถว {r.rowNo}</span>
+                        {r.item ? r.item.description : r.text || r.cells.filter(Boolean).join(" · ")}
                       </p>
                       {r.item && (
-                        <p className="shrink-0 text-sm tabular-nums text-ink">
-                          {formatQty(r.item.quantity)} {r.item.unit} × {money(Number(r.item.unit_price))}
-                          {r.item.discount_amount && Number(r.item.discount_amount) > 0 ? ` − ${money(Number(r.item.discount_amount))}` : ""}
-                          {" = "}
-                          <span className="font-semibold">{money(lineTotal(r.item))}</span>
-                        </p>
+                        <div className="shrink-0 text-right text-sm tabular-nums text-ink">
+                          <p>
+                            {formatQty(r.item.quantity)} {r.item.unit} × {money(Number(r.item.unit_price))}
+                            {r.item.discount_amount && Number(r.item.discount_amount) > 0 ? ` − ${money(Number(r.item.discount_amount))}` : ""}
+                            {" = "}
+                            <span className="font-semibold">{money(lineTotal(r.item))}</span>
+                          </p>
+                          {r.item.material_unit_price !== undefined && (
+                            <p className="text-xs text-muted" data-testid="split">
+                              วัสดุ {money(Number(r.item.material_unit_price))} + แรง {money(Number(r.item.labour_unit_price))}
+                            </p>
+                          )}
+                        </div>
                       )}
                     </div>
                     {r.item && (r.item.item_code || r.item.group_name) && (
@@ -417,11 +653,41 @@ export function ImportWizard({
                     {r.note && (
                       <p className={`mt-0.5 text-xs ${r.kind === "invalid" ? "text-[#b2433d]" : r.kind === "item" ? "text-[#8f5c05]" : "text-muted"}`}>{r.note}</p>
                     )}
+                    {textRow && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <label htmlFor={`row-kind-${r.rowNo}`} className="text-xs text-muted">แถวนี้คือ</label>
+                        <select
+                          id={`row-kind-${r.rowNo}`}
+                          aria-label={`ชนิดแถว ${r.rowNo}`}
+                          value={overrides[r.rowNo] ?? ""}
+                          onChange={(e) => setOverride(r.rowNo, e.target.value)}
+                          className="h-11 rounded-[9px] border border-[#d5dee7] bg-white px-2 text-sm text-ink md:h-8 md:text-xs"
+                        >
+                          <option value="">ตามที่ระบบเดา{r.detected ? ` (${r.detected === "heading" ? OVERRIDE_LABEL.heading : OVERRIDE_LABEL.continuation})` : ""}</option>
+                          {(Object.keys(OVERRIDE_LABEL) as RowOverride[]).map((k) => (
+                            <option key={k} value={k}>{OVERRIDE_LABEL[k]}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                   </div>
                 </li>
               );
             })}
           </ul>
+          {tail.length > 0 && (
+            <details className="mt-2 text-xs text-muted">
+              <summary className="cursor-pointer py-1">ท้ายตาราง {tail.length} แถว (หมายเหตุ / เงื่อนไข) — ไม่นำเข้า</summary>
+              <ul className="mt-1 space-y-0.5 pl-4">
+                {tail.map((r) => (
+                  <li key={r.rowNo} data-row={r.rowNo} className="break-words">
+                    แถว {r.rowNo}: {(r.text || r.cells.filter(Boolean).join(" · ")).slice(0, 120)}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          </>
         )}
       </section>
 
@@ -516,8 +782,23 @@ export function ImportWizard({
             {!totals.vatValid && <p className="text-sm text-[#b2433d]">อัตรา VAT ต้องเป็นตัวเลข 0–100</p>}
           </div>
           <div className="flex min-w-0 flex-col gap-1">
-            <label htmlFor="imp-discount" className={label}>ส่วนลดท้ายเอกสาร ({isSupplier ? currency : "บาท"})</label>
-            <input id="imp-discount" inputMode="decimal" value={docDiscount} onChange={(e) => setDocDiscount(e.target.value)} placeholder="0" className={control} />
+            <label htmlFor="imp-discount" className={label}>ส่วนลดท้ายเอกสาร ({discMode === "percent" ? "%" : isSupplier ? currency : "บาท"})</label>
+            <div className="flex gap-2">
+              <input id="imp-discount" inputMode="decimal" value={docDiscount} onChange={(e) => setDocDiscount(e.target.value)} placeholder="0" className={control} />
+              <select
+                aria-label="หน่วยส่วนลดท้ายเอกสาร"
+                value={discMode}
+                onChange={(e) => setDiscMode(e.target.value as "amount" | "percent")}
+                className={`${control} w-24 shrink-0`}
+              >
+                <option value="amount">{isSupplier ? currency : "บาท"}</option>
+                <option value="percent">%</option>
+              </select>
+            </div>
+            {discMode === "percent" && discountSatang !== null && discountSatang > ZERO && (
+              <p className="text-xs text-muted" data-testid="discount-baht">= {money(Number(discountSatang) / 100)} (ปัดเป็นสตางค์ ครึ่งขึ้น)</p>
+            )}
+            {detected.discount && <p className="text-xs text-muted">อ่านจากแถว {detected.discount.rowNo} ในไฟล์</p>}
           </div>
         </div>
         <dl className="ml-auto mt-5 max-w-sm space-y-1.5 border-t border-line pt-4 text-sm">
@@ -525,6 +806,12 @@ export function ImportWizard({
             <dt className="text-muted">รวม {items.length} รายการ</dt>
             <dd className="tabular-nums text-ink">{money(totals.gross)}</dd>
           </div>
+          {discountSatang !== null && discountSatang > ZERO && (
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted">ส่วนลดท้ายเอกสาร{discMode === "percent" ? ` ${pctValue}%` : ""}</dt>
+              <dd className="tabular-nums text-ink">−{money(Number(discountSatang) / 100)}</dd>
+            </div>
+          )}
           <div className="flex justify-between gap-4 font-semibold">
             <dt className="text-ink">มูลค่าก่อน VAT</dt>
             <dd className="tabular-nums text-[#137bab]">{money(totals.subtotal)}</dd>
@@ -541,12 +828,12 @@ export function ImportWizard({
 
         <div className="mt-5 border-t border-line pt-4" data-testid="totals-check">
           <h3 className="text-sm font-bold text-ink">เทียบยอดกับเอกสารต้นฉบับ</h3>
-          <p className="mb-3 mt-0.5 text-xs text-muted">ระบบอ่านจากแถวสรุปท้ายตารางในไฟล์ แก้ได้ถ้าอ่านผิด · เว้นว่าง = ไม่เทียบ</p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <p className="mb-3 mt-0.5 text-xs text-muted">ระบบอ่านจากแถวสรุปท้ายตารางในไฟล์ แก้ได้ถ้าอ่านผิด · เว้นว่าง = ไม่เทียบ · ระบบไม่ปรับตัวเลขให้ตรง</p>
+          <div className={`grid grid-cols-1 gap-3 ${checks.length > 3 ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"}`}>
             {checks.map((c) => (
               <div key={c.key} className="flex min-w-0 flex-col gap-1">
                 <label htmlFor={`src-${c.key}`} className={label}>
-                  {TOTAL_LABEL[c.key]}ในเอกสาร
+                  {CHECK_LABEL[c.key]}ในเอกสาร
                   {detected[c.key] && <span className="font-normal text-muted"> (แถว {detected[c.key]!.rowNo})</span>}
                 </label>
                 <input
@@ -555,7 +842,7 @@ export function ImportWizard({
                   value={srcTotals[c.key]}
                   onChange={(e) => setSrcTotals((t) => ({ ...t, [c.key]: e.target.value }))}
                   placeholder="ไม่ระบุ"
-                  aria-invalid={c.invalid || (c.diff !== null && c.diff !== BigInt(0))}
+                  aria-invalid={c.invalid || (c.diff !== null && c.diff !== ZERO)}
                   className={control}
                 />
                 <p className="text-xs tabular-nums" data-check={c.key}>
@@ -564,11 +851,11 @@ export function ImportWizard({
                     <span className="font-semibold text-[#b2433d]">✕ ไม่ใช่ตัวเลข</span>
                   ) : c.diff === null ? (
                     <span className="text-muted">ไม่ได้เทียบ</span>
-                  ) : c.diff === BigInt(0) ? (
+                  ) : c.diff === ZERO ? (
                     <span className="font-semibold text-[#137a52]">✓ ตรงกัน</span>
                   ) : (
                     <span className="font-semibold text-[#b2433d]">
-                      ✕ ไม่ตรง (ต่าง {c.diff > BigInt(0) ? "+" : "−"}
+                      ✕ ไม่ตรง (ต่าง {c.diff > ZERO ? "+" : "−"}
                       {money(Math.abs(Number(c.diff)) / 100)})
                     </span>
                   )}
@@ -582,10 +869,17 @@ export function ImportWizard({
       {mismatches.length > 0 && (
         <div role="alert" className="rounded-[12px] border border-[#e8a9a3] bg-[#fdebe9] p-4 text-sm text-[#8e2f2a]" data-testid="totals-mismatch">
           <p className="font-bold">ยอดไม่ตรงกับเอกสารต้นฉบับ</p>
-          <ul className="mt-1 list-disc space-y-0.5 pl-5">
+          <ul className="mt-1 list-disc space-y-1 pl-5">
             {mismatches.map((c) => (
               <li key={c.key}>
-                {TOTAL_LABEL[c.key]}: เอกสาร {money(Number(c.doc) / 100)} · ระบบคำนวณ {money(Number(c.ours) / 100)}
+                {CHECK_LABEL[c.key]}: เอกสาร {money(Number(c.doc) / 100)} · ระบบคำนวณ {money(Number(c.ours) / 100)}
+                {(reasons[c.key]?.length ?? 0) > 0 && (
+                  <ul className="mt-0.5 list-[circle] space-y-0.5 pl-5 text-xs" data-reason={c.key}>
+                    {reasons[c.key]!.map((t, i) => (
+                      <li key={i}>{t}</li>
+                    ))}
+                  </ul>
+                )}
               </li>
             ))}
           </ul>
@@ -600,13 +894,16 @@ export function ImportWizard({
       {error && (
         <p role="alert" className="rounded-[10px] border border-[#f3c9c5] bg-[#fdebe9] px-4 py-3 text-sm text-[#8e2f2a]">
           {error}
+          {doneHref && (
+            <Link href={doneHref} className="ml-2 font-semibold underline">ไปที่ฉบับร่าง</Link>
+          )}
         </p>
       )}
 
       <div className="fixed bottom-above-nav left-0 right-0 z-30 border-t border-line bg-white p-3 md:static md:border-0 md:bg-transparent md:p-0">
         <div className="flex justify-end gap-2">
           <Link href={cancelHref} className={`${btnSecondary} hidden md:inline-flex`}>ยกเลิก</Link>
-          <button type="button" onClick={submit} disabled={saving} className={`${btnPrimary} w-full md:w-auto`}>
+          <button type="button" onClick={submit} disabled={saving || !!doneHref} className={`${btnPrimary} w-full md:w-auto`}>
             {saving ? "กำลังสร้าง…" : isSupplier ? `บันทึกราคา Supplier (ฉบับร่าง) ${items.length} รายการ` : `สร้างฉบับร่างจาก ${items.length} รายการ`}
           </button>
         </div>

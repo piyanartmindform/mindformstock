@@ -6,9 +6,10 @@
 // number parsing are done elsewhere.
 // Limits keep a hostile or huge file (zip bomb, millions of cells) from freezing the page, phones included:
 // the work stops as soon as a limit is passed, and anything left out is reported in `notes`.
-import { excelNumberText } from "@/lib/importMapping";
+import { excelNumberText, type Merge } from "@/lib/importMapping";
 
-export type Sheet = { name: string; rows: string[][]; notes: string[] };
+// merges: merged cell blocks (0-based, inclusive), used to read two-level table headers
+export type Sheet = { name: string; rows: string[][]; notes: string[]; merges?: Merge[] };
 
 export const MAX_ROWS = 2000; // rows with data, per sheet (a quotation is far smaller)
 export const MAX_COLS = 60;
@@ -169,13 +170,18 @@ function colIndex(ref: string): number {
   return n - 1;
 }
 
+// Some writers (e.g. the OpenXML SDK) prefix every element: <x:sheet>, <x:row>, <x:c>. Drop element prefixes so the
+// same patterns read both; attribute names such as r:id are left as they are.
+const unprefix = (xml: string) => xml.replace(/<(\/?)[A-Za-z_][\w.-]*:(?=[A-Za-z_])/g, "<$1");
+
 export async function readXlsx(input: ArrayBuffer | Uint8Array): Promise<Sheet[]> {
   const buf = input instanceof Uint8Array ? input : new Uint8Array(input);
   const zip = readZipDirectory(buf);
   const budget = { left: MAX_TOTAL_BYTES };
   const get = async (name: string) => {
     const e = zip.get(name);
-    return e ? readZipText(buf, e, budget) : null;
+    const text = e ? await readZipText(buf, e, budget) : null;
+    return text === null ? null : unprefix(text);
   };
   const workbook = await get("xl/workbook.xml");
   if (!workbook) throw new SheetError("ไม่ใช่ไฟล์ Excel (.xlsx) — ถ้าเป็นไฟล์ .xls รุ่นเก่า ให้บันทึกเป็น .xlsx หรือ CSV ก่อน");
@@ -240,7 +246,16 @@ export async function readXlsx(input: ArrayBuffer | Uint8Array): Promise<Sheet[]
       rows[rowNo - 1] = cells;
     });
     if (wideCells) notes.push(`มีข้อมูลเกินคอลัมน์ ${MAX_COLS} (${wideCells} ช่อง) — ไม่ได้อ่านส่วนนั้น`);
-    sheets.push({ name, rows: limitCells(trimRows(rows), notes), notes });
+    const merges: Merge[] = [];
+    forEachMatch(xml.match(/<mergeCells\b[\s\S]*?<\/mergeCells>/)?.[0] ?? "", /<mergeCell\b[^>]*\bref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g, (m) => {
+      if (merges.length >= 5000) return;
+      const r1 = Number(m[2]) - 1;
+      const r2 = Number(m[4]) - 1;
+      const c1 = colIndex(m[1]);
+      const c2 = colIndex(m[3]);
+      if (r1 <= r2 && c1 <= c2 && r1 < MAX_ROWS && c1 < MAX_COLS) merges.push({ r1, c1, r2: Math.min(r2, MAX_ROWS), c2: Math.min(c2, MAX_COLS - 1) });
+    });
+    sheets.push({ name, rows: limitCells(trimRows(rows), notes), notes, merges });
   }
   if (!sheets.length) throw new SheetError("ไม่พบชีตในไฟล์ Excel");
   if (sheetTags.length > MAX_SHEETS) sheets[0].notes.push(`ไฟล์มี ${sheetTags.length} ชีต — อ่านเฉพาะ ${MAX_SHEETS} ชีตแรก`);
