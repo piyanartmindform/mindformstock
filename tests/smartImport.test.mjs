@@ -203,3 +203,51 @@ test("prefixed XML (<x:row>), absolute targets, category columns, template zeros
   assert.match(why.subtotal[0], /แถว 3 .*นอกจากแถวเหล่านี้ยังต่าง -0\.01/);
   assert.match(why.subtotal[1], /หลังหักแถวที่ไม่ได้นำเข้า: ในไฟล์รวมยอดจากตัวเลขที่ยังไม่ปัดเศษ/);
 });
+
+test("review #1: Excel percentage cells read as Excel shows them (0.1 -> 10%), line and bill discounts follow", async () => {
+  const sheet = await load("percent-format.xlsx");
+  assert.equal(sheet.rows[1][3], "10%");
+  assert.equal(sheet.rows[2][3], "12.5%");
+  assert.equal(sheet.rows[5][3], "5%"); // custom format 0" "%
+  assert.equal(sheet.rows[1][2], "1000"); // plain numbers unchanged
+  const { mapping, by, items, totals } = run(sheet);
+  assert.equal(M.colName(mapping.discount_percent), "D");
+  assert.equal(by[2].item.discount_amount, "200.00");
+  assert.equal(by[3].item.discount_amount, "100.00");
+  assert.equal(by[2].diff, undefined); // 2 × 1000 − 10% = 1800 as in the file
+  assert.equal(items.length, 3);
+  assert.deepEqual(totals.discount, { value: "225", rowNo: 6, percent: "5" });
+  assert.equal(totals.gross.value, "4500");
+  assert.equal(totals.subtotal.value, "4275");
+  assert.equal(totals.total.value, "4574.25");
+  const disc = M.percentOf(sat("4500"), totals.discount.percent);
+  const t = previewTotals({ vat_mode: "exclusive", vat_rate: "7", discount_amount: (Number(disc) / 100).toFixed(2) }, items);
+  assert.deepEqual([t.gross, t.subtotal, t.vat, t.total], [4500, 4275, 299.25, 4574.25]);
+});
+
+test("review #3: document totals stay inside this table (last row, and never past its grand total)", () => {
+  const rows = [
+    ["รายการ", "จำนวน", "ราคาต่อหน่วย", "จำนวนเงิน"],
+    ["งาน ก", "1", "100", "100"],
+    ["", "", "รวม", "100"],
+    ["", "", "รวมทั้งสิ้น", "107"],
+    [],
+    ["ตารางอื่น (ทดสอบ)"],
+    ["", "", "ส่วนลด 10%", "50"],
+    ["", "", "ภาษีมูลค่าเพิ่ม", "35"],
+  ];
+  const map = { description: 0, quantity: 1, unit_price: 2, line_total: 3 };
+  // a grand total ends the search: the other table's discount and VAT are not used
+  let parsed = M.buildRows(rows, 0, map);
+  let d = M.findDocumentTotals(rows, 0, map, parsed);
+  assert.deepEqual([d.subtotal?.rowNo, d.total?.rowNo, d.discount, d.vat], [3, 4, undefined, undefined]);
+  // no grand total: the chosen last row is the end
+  const noTotal = rows.filter((_, i) => i !== 3);
+  const opts = { rowTo: 2 }; // 0-based: header, item, "รวม"
+  parsed = M.buildRows(noTotal, 0, map, opts);
+  d = M.findDocumentTotals(noTotal, 0, map, parsed, opts);
+  assert.deepEqual([d.subtotal?.rowNo, d.discount, d.vat, d.total], [3, undefined, undefined, undefined]);
+  // without the last row the later table would leak in (what the fix prevents)
+  const leak = M.findDocumentTotals(noTotal, 0, map, M.buildRows(noTotal, 0, map));
+  assert.ok(leak.discount && leak.vat);
+});

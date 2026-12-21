@@ -251,3 +251,56 @@ test("layout: the BOQ import page (two-row header, split prices) fits desktop an
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(1);
 });
+
+test("review #2 + #4: changing sheet clears discount and the mismatch tick; 'ถึงแถว' takes a whole number", async ({ page }) => {
+  desktopOnly();
+  test.setTimeout(120_000);
+  const pid = await freshProject(`งาน Smart Import สองชีต ${Date.now()}`);
+  await login(page, ADMIN);
+  await page.goto(`/projects/${pid}?tab=documents`);
+  await upload(page, "two-sheets.xlsx");
+  await docItem(page, "two-sheets.xlsx").getByRole("link", { name: "นำเข้าเป็นใบเสนอราคา" }).click();
+
+  // sheet 1: 10% bill discount read from the file; the user confirms a mismatch
+  await expect(page.getByLabel("ชีต")).toHaveValue("0");
+  await expect(page.locator("#imp-discount")).toHaveValue("10");
+  await expect(page.getByLabel("หน่วยส่วนลดท้ายเอกสาร")).toHaveValue("percent");
+  for (const k of ["subtotal", "vat", "total"]) await expect(page.locator(`[data-check="${k}"]`)).toContainText("✓ ตรงกัน");
+  await page.locator("#src-total").fill("1");
+  await page.getByLabel("ตรวจแล้ว ยืนยันนำเข้าแม้ยอดไม่ตรง").check();
+
+  // sheet 2 has no discount and its own mismatch: nothing from sheet 1 carries over
+  await page.getByLabel("ชีต").selectOption("1");
+  await expect(page.getByTestId("import-summary")).toContainText("นำเข้า 12 รายการ");
+  await expect(page.locator("#imp-discount")).toHaveValue("");
+  await expect(page.getByLabel("หน่วยส่วนลดท้ายเอกสาร")).toHaveValue("amount");
+  await expect(page.locator("#src-total")).toHaveValue("1300");
+  await expect(page.getByTestId("totals-mismatch")).toBeVisible();
+  await expect(page.getByLabel("ตรวจแล้ว ยืนยันนำเข้าแม้ยอดไม่ตรง")).not.toBeChecked();
+
+  // "ถึงแถว" 12, typed key by key: the first "1" must not wipe the field
+  const rowTo = page.locator("#imp-row-to");
+  await rowTo.click();
+  await rowTo.pressSequentially("12");
+  await expect(rowTo).toHaveValue("12");
+  await rowTo.press("Tab");
+  await expect(rowTo).toHaveValue("12");
+  await expect(page.getByTestId("import-summary")).toContainText("นำเข้า 11 รายการ");
+  // the summary rows are now outside the table: not compared, no mismatch
+  await expect(page.locator('[data-check="total"]')).toContainText("ไม่ได้เทียบ");
+  await expect(page.getByTestId("totals-mismatch")).toHaveCount(0);
+
+  // a row inside the header is refused with a message, the table stays as it was, and import is blocked
+  await rowTo.fill("1");
+  await rowTo.press("Enter");
+  await expect(page.locator("#imp-row-to-hint")).toContainText("ใส่เลขแถว 2–16");
+  await expect(page.getByTestId("import-summary")).toContainText("นำเข้า 11 รายการ");
+  await page.getByRole("button", { name: /สร้างฉบับร่างจาก/ }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "ถึงแถว:" })).toBeVisible();
+
+  // empty = automatic again
+  await rowTo.fill("");
+  await rowTo.press("Tab");
+  await expect(page.getByTestId("import-summary")).toContainText("นำเข้า 12 รายการ");
+  await expect(page.locator("#src-total")).toHaveValue("1300");
+});

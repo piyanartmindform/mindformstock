@@ -2,11 +2,12 @@
 //   XLSX = a ZIP of XML files -> unzip with DecompressionStream("deflate-raw"), read the XML with small regexes
 //   CSV  = RFC 4180 (quoted fields, "" escapes, CR/LF), delimiter , ; or tab; UTF-8 (with/without BOM) or Thai
 //          Windows-874 as saved by older Excel
-// Values come back as text (numeric cells as the 15-digit number Excel shows, without formatting); mapping and
-// number parsing are done elsewhere.
+// Values come back as text (numeric cells as the 15-digit number Excel shows, without formatting, except that a
+// cell formatted as a percentage comes back as Excel shows it: 0.1 -> "10%"); mapping and number parsing are done
+// elsewhere.
 // Limits keep a hostile or huge file (zip bomb, millions of cells) from freezing the page, phones included:
 // the work stops as soon as a limit is passed, and anything left out is reported in `notes`.
-import { excelNumberText, type Merge } from "@/lib/importMapping";
+import { excelNumberText, expandExponent, type Merge } from "@/lib/importMapping";
 
 // merges: merged cell blocks (0-based, inclusive), used to read two-level table headers
 export type Sheet = { name: string; rows: string[][]; notes: string[]; merges?: Merge[] };
@@ -174,6 +175,38 @@ function colIndex(ref: string): number {
 // same patterns read both; attribute names such as r:id are left as they are.
 const unprefix = (xml: string) => xml.replace(/<(\/?)[A-Za-z_][\w.-]*:(?=[A-Za-z_])/g, "<$1");
 
+// cell styles (index into <cellXfs>) whose number format is a percentage: built-in 9 "0%" / 10 "0.00%", or a custom
+// format with % outside quotes and escapes
+function percentStyles(styles: string): Set<number> {
+  const custom = new Set<number>();
+  forEachMatch(styles, /<numFmt\b[^>]*>/g, (m) => {
+    const id = Number(attr(m[0], "numFmtId"));
+    const code = unescapeXml(attr(m[0], "formatCode") ?? "").replace(/"[^"]*"|\\.|\[[^\]]*\]/g, "");
+    if (code.includes("%")) custom.add(id);
+  });
+  const out = new Set<number>();
+  const xfs = styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)?.[1] ?? "";
+  let i = 0;
+  forEachMatch(xfs, /<xf\b[^>]*>/g, (m) => {
+    const id = Number(attr(m[0], "numFmtId") ?? 0);
+    if (id === 9 || id === 10 || custom.has(id)) out.add(i);
+    i++;
+  });
+  return out;
+}
+const styleTarget = (rels: string) => {
+  const m = Array.from(rels.matchAll(/<Relationship\b[^>]*>/g)).find((r) => /\/styles"/.test(attr(r[0], "Type") ?? "") || /\/styles$/.test(attr(r[0], "Type") ?? ""));
+  const t = m ? attr(m[0], "Target") : undefined;
+  return t ? (t.startsWith("/") ? t.slice(1) : `xl/${t}`) : "xl/styles.xml";
+};
+// "0.1" -> "10%", "0.125" -> "12.5%", "-0.05" -> "-5%": the decimal point moved two places on the digits
+function percentText(v: string): string {
+  if (!/^-?\d+(\.\d+)?$/.test(v)) return v;
+  const neg = v.startsWith("-");
+  const p = expandExponent(`${neg ? v.slice(1) : v}e2`);
+  return p === null ? v : `${neg && p !== "0" ? "-" : ""}${p}%`;
+}
+
 export async function readXlsx(input: ArrayBuffer | Uint8Array): Promise<Sheet[]> {
   const buf = input instanceof Uint8Array ? input : new Uint8Array(input);
   const zip = readZipDirectory(buf);
@@ -195,6 +228,7 @@ export async function readXlsx(input: ArrayBuffer | Uint8Array): Promise<Sheet[]
       target.set(id, t);
     }
   }
+  const percentXf = percentStyles((await get(styleTarget(rels))) ?? "");
   const shared: string[] = [];
   const sst = await get("xl/sharedStrings.xml");
   if (sst)
@@ -235,7 +269,11 @@ export async function readXlsx(input: ArrayBuffer | Uint8Array): Promise<Sheet[]
         else if (type === "inlineStr") value = textOf(body.match(/<is>([\s\S]*?)<\/is>/)?.[1] ?? "");
         else if (type === "b") value = v === "1" ? "TRUE" : v === "0" ? "FALSE" : "";
         else if (type === "str" || type === "e") value = v !== undefined ? unescapeXml(v) : "";
-        else value = v !== undefined ? excelNumberText(unescapeXml(v)) : ""; // number (no type or t="n")
+        else if (v !== undefined) {
+          // number (no type or t="n"); a percentage format shows the value × 100 with "%"
+          value = excelNumberText(unescapeXml(v));
+          if (percentXf.has(Number(attr(tag, "s") ?? -1))) value = percentText(value);
+        }
         while (cells.length < idx) cells.push("");
         cells[idx] = value;
       });

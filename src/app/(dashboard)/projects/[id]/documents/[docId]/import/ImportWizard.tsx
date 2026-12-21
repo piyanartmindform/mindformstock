@@ -113,6 +113,8 @@ export function ImportWizard({
   const [requestId] = useState(() => crypto.randomUUID());
   const [srcTotals, setSrcTotals] = useState<Record<CheckKey, string>>({ gross: "", subtotal: "", vat: "", total: "" });
   const [ackMismatch, setAckMismatch] = useState(false);
+  const [rowToText, setRowToText] = useState(""); // "ถึงแถว" as typed; applied on leaving the field or Enter
+  const [rowToError, setRowToError] = useState("");
 
   // money in the document's currency: a supplier price is shown as quoted, never converted
   const money = (n: number | string) => (isSupplier ? formatMoney(n, currency) : formatBaht(n));
@@ -136,6 +138,12 @@ export function ImportWizard({
     }
     setOverrides({});
     setExcluded(new Set());
+    // another sheet is another document: nothing typed or confirmed for the previous one carries over
+    setDocDiscount("");
+    setDiscMode("amount");
+    setSrcTotals({ gross: "", subtotal: "", vat: "", total: "" });
+    setAckMismatch(false);
+    setError("");
   }
 
   // 1) read the stored file (or take the reader result as a ready-made table)
@@ -209,9 +217,10 @@ export function ImportWizard({
 
   // totals printed in the file (prefilled from its summary rows, editable) vs the totals computed here
   const detected = useMemo(() => findDocumentTotals(rows, table.headerRow, mapping, parsed, opts), [rows, table.headerRow, mapping, parsed, opts]);
-  const detectedKey = JSON.stringify(detected);
+  // keyed by sheet too: a new sheet's summary rows are read in even when they equal the previous sheet's
+  const detectedKey = JSON.stringify([sheetIdx, detected]);
   useEffect(() => {
-    const d = JSON.parse(detectedKey) as ReturnType<typeof findDocumentTotals>;
+    const d = (JSON.parse(detectedKey) as [number, ReturnType<typeof findDocumentTotals>])[1];
     setSrcTotals({ gross: d.gross?.value ?? "", subtotal: d.subtotal?.value ?? "", vat: d.vat?.value ?? "", total: d.total?.value ?? "" });
     if (d.discount) {
       setDiscMode(d.discount.percent ? "percent" : "amount");
@@ -240,6 +249,30 @@ export function ImportWizard({
         discount: discountSatang ?? ZERO,
       })
     : {};
+
+  useEffect(() => {
+    setRowToText(table.rowTo === null ? "" : String(table.rowTo + 1));
+    setRowToError("");
+  }, [table.rowTo, table.headerRow, sheetIdx]);
+  function applyRowTo() {
+    const t = rowToText.trim();
+    const first = table.headerRow + table.headerRows + 1; // first data row, 1-based
+    if (t === "") {
+      setRowToError("");
+      if (table.rowTo !== null) setTable((x) => ({ ...x, rowTo: null }));
+      return;
+    }
+    const n = /^\d+$/.test(t) ? Number(t) : NaN;
+    if (!Number.isInteger(n) || n < first || n > rows.length) {
+      setRowToError(`ใส่เลขแถว ${first}–${rows.length} หรือเว้นว่าง`);
+      return;
+    }
+    setRowToError("");
+    if (table.rowTo !== n - 1) {
+      setTable((x) => ({ ...x, rowTo: n - 1 }));
+      setExcluded(new Set());
+    }
+  }
 
   // ---- changing the table -----------------------------------------------------------------------------------
   function retable(next: TableSpec, remap: boolean) {
@@ -308,6 +341,7 @@ export function ImportWizard({
 
   function validate(): string {
     if (!mappingOk) return "กรุณาเลือกคอลัมน์ รายละเอียด และ ราคาต่อหน่วย (หรือ ค่าวัสดุ/ค่าแรง หรือ จำนวนเงิน)";
+    if (rowToError) return `ถึงแถว: ${rowToError}`;
     if (!items.length) return "ไม่มีรายการที่นำเข้าได้ — ตรวจแถวหัวตารางและการจับคู่คอลัมน์";
     if (isSupplier) {
       if (!supplierName.trim()) return "กรุณากรอกชื่อ Supplier";
@@ -530,14 +564,23 @@ export function ImportWizard({
             <input
               id="imp-row-to"
               inputMode="numeric"
-              value={table.rowTo === null ? "" : String(table.rowTo + 1)}
-              onChange={(e) => {
-                const n = Number(e.target.value.replace(/\D/g, ""));
-                setTable((t) => ({ ...t, rowTo: n > t.headerRow + t.headerRows ? Math.min(n, lastRow) - 1 : null }));
+              value={rowToText}
+              onChange={(e) => setRowToText(e.target.value.replace(/[^\d]/g, ""))}
+              onBlur={applyRowTo}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  applyRowTo();
+                }
               }}
+              aria-invalid={!!rowToError}
+              aria-describedby="imp-row-to-hint"
               placeholder={`อัตโนมัติ (สิ้นสุดที่ยอดรวม หรือแถว ${lastRow})`}
               className={control}
             />
+            <p id="imp-row-to-hint" className={`text-xs ${rowToError ? "text-[#b2433d]" : "text-muted"}`}>
+              {rowToError || "รวมแถวสรุปยอดของตารางนี้ด้วย ถ้าต้องการเทียบยอด"}
+            </p>
           </div>
         </div>
         {cutAfter !== null && (

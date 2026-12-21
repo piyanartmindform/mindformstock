@@ -112,4 +112,42 @@ with zipfile.ZipFile(out / "prefixed.xlsx", "w", zipfile.ZIP_DEFLATED) as z:
         if n == "xl/_rels/workbook.xml.rels":
             data = re.sub(r'Target="(?!/)', 'Target="/xl/', data)
         z.writestr(n, data)
+# 6) Percentages stored as Excel percentages: the cell holds 0.1 and Excel shows "10%" (formats 0%, 0.0%, custom)
+wb = Workbook()
+ws = wb.active
+ws.title = "ส่วนลด %"
+ws.append(["รายการ", "จำนวน", "ราคาต่อหน่วย", "ส่วนลด (%)", "จำนวนเงิน"])
+ws.append(["โต๊ะทดสอบ", 2, 1000, 0.1, 1800])              # row 2: 10%
+ws.append(["ตู้ทดสอบ", 1, 800, 0.125, 700])                # row 3: 12.5%
+ws.append(["เก้าอี้ทดสอบ", 4, 500, None, 2000])             # row 4
+ws.append([None, None, "รวมเป็นเงิน", None, 4500])            # row 5
+ws.append([None, None, "ส่วนลดพิเศษ", 0.05, 225])            # row 6: bill discount 5% in a percentage cell
+ws.append([None, None, "ยอดหลังหักส่วนลด", None, 4275])       # row 7
+ws.append([None, None, "ภาษีมูลค่าเพิ่ม", None, 299.25])      # row 8
+ws.append([None, None, "รวมทั้งสิ้น", None, 4574.25])         # row 9
+ws["D2"].number_format = "0%"
+ws["D3"].number_format = "0.0%"
+ws["D6"].number_format = '0" "%'   # custom format with %
+wb.save(out / "percent-format.xlsx")
+
+# 7) Two sheets: the first has a 10% bill discount, the second has none and 12 lines (two-digit "ถึงแถว")
+wb = Workbook()
+ws = wb.active
+ws.title = "ใบที่ 1"
+ws.append(["รายการ", "จำนวน", "ราคาต่อหน่วย", "จำนวนเงิน"])
+ws.append(["งานทดสอบ ก", 1, 1000, 1000])
+ws.append(["งานทดสอบ ข", 2, 500, 1000])
+ws.append([None, None, "รวมเป็นเงิน", 2000])
+ws.append([None, None, "ส่วนลด 10%", 200])
+ws.append([None, None, "ยอดหลังหักส่วนลด", 1800])
+ws.append([None, None, "ภาษีมูลค่าเพิ่ม 7%", 126])
+ws.append([None, None, "รวมทั้งสิ้น", 1926])
+ws2 = wb.create_sheet("ใบที่ 2")
+ws2.append(["รายการ", "จำนวน", "ราคาต่อหน่วย", "จำนวนเงิน"])
+for i in range(1, 13):
+    ws2.append([f"รายการทดสอบ {i}", 1, 100, 100])          # rows 2-13
+ws2.append([None, None, "รวมเป็นเงิน", 1200])                 # row 14
+ws2.append([None, None, "ภาษีมูลค่าเพิ่ม 7%", 84])             # row 15
+ws2.append([None, None, "รวมทั้งสิ้น", 1300])                  # row 16: wrong on purpose (1284)
+wb.save(out / "two-sheets.xlsx")
 print("written")

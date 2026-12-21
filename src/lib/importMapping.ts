@@ -588,7 +588,9 @@ export function findDocumentTotals(allRows: string[][], headerRow: number, map: 
   const out: DocTotals = {};
   let after: { value: string; rowNo: number } | undefined;
   let firstSub: { value: string; rowNo: number } | undefined;
-  for (let i = headerRow + (opts.headerRows ?? 1); i < rows.length; i++) {
+  // only this table: up to the chosen last row, and never past its grand total (a second table may follow)
+  const last = Math.min(rows.length - 1, opts.rowTo ?? rows.length - 1);
+  for (let i = headerRow + (opts.headerRows ?? 1); i <= last && !out.total; i++) {
     const r = rows[i];
     if (!r || itemRows.has(i + 1)) continue;
     // the label may sit in any column (often merged cells left of the amount)
@@ -615,7 +617,8 @@ export function findDocumentTotals(allRows: string[][], headerRow: number, map: 
     if (key === "after") after ??= hit;
     else if (key === "discount") {
       if (!out.discount) {
-        const pct = labelText.match(/(\d+(?:\.\d+)?)\s*%/)?.[1];
+        // the rate in the label ("ส่วนลด 5%") or in a percentage cell of the same row ("5%")
+        const pct = labelText.match(/(\d+(?:\.\d+)?)\s*%/)?.[1] ?? r.map((c) => (c ?? "").trim().match(/^(\d+(?:\.\d+)?)%$/)?.[1]).find(Boolean);
         out.discount = { ...hit, value: value.replace(/^-/, ""), ...(pct ? { percent: pct } : {}) };
       }
     } else if (key === "subtotal") {
