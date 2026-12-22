@@ -2,7 +2,7 @@
 // request/response code (src/lib/aiOpenAI.ts), scored against what is printed on them. REAL API CALLS, REAL COST.
 //
 //   node scripts/ai-eval/make-docs.mjs
-//   node scripts/ai-eval/run.mjs [--budget 1.00] [--models gpt-6.1-terra,gpt-5.6-luna]
+//   node scripts/ai-eval/run.mjs [--budget 1.00] [--models gpt-6.1-terra,gpt-5.6-luna] [--cases 02-split-th,11-doc-arith-wrong]
 //
 // Key: OPENAI_API_KEY from .env.local, the owner's TEST key (separate from Production); never printed or written.
 // Hard budget: before every call the worst-case cost of that call must fit under what is left; the run stops
@@ -14,12 +14,14 @@ register("../../tests/helpers/alias-hooks.mjs", import.meta.url);
 const ai = await import("../../src/lib/aiOpenAI.ts");
 const { aiResultToRows } = await import("../../src/lib/aiExtract.ts");
 const { suggestHeaderRow, suggestMapping, buildRows, findDocumentTotals } = await import("../../src/lib/importMapping.ts");
-const { CASES } = await import("./cases.mjs");
+const { CASES: ALL_CASES } = await import("./cases.mjs");
 
 const arg = (k, d) => {
   const i = process.argv.indexOf(`--${k}`);
   return i > 0 ? process.argv[i + 1] : d;
 };
+const ONLY = arg("cases", "").split(",").filter(Boolean);
+const CASES = ONLY.length ? ALL_CASES.filter((c) => ONLY.includes(c.id)) : ALL_CASES;
 const BUDGET = Number(arg("budget", "1.00"));
 const DRY = process.argv.includes("--dry");
 // --rescore: score the answers saved by the last real run again, no call

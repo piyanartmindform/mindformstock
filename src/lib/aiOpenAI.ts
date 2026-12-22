@@ -128,7 +128,7 @@ const textField = { type: ["string", "null"] };
 export const RESULT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["header", "items", "totals", "notes"],
+  required: ["header", "items", "totals", "notes", "terms"],
   properties: {
     header: {
       type: "object",
@@ -179,7 +179,8 @@ export const RESULT_SCHEMA = {
         total: { ...numberField, description: "grand total" },
       },
     },
-    notes: { type: "array", items: { type: "string" }, description: "short Thai notes: pages skipped, unreadable parts, anything the reviewer must check" },
+    notes: { type: "array", items: { type: "string" }, description: "warnings about the figures or the reading ONLY, in short Thai: unreadable or cut-off parts, pages skipped, printed figures that do not agree with each other. Empty when there is nothing to check. Never commercial terms" },
+    terms: { type: "array", items: { type: "string" }, description: "commercial terms printed on the document, in short Thai: deposit/payment, price validity, delivery, warranty, exclusions. No bank account numbers. Empty if none" },
   },
 } as const;
 
@@ -192,8 +193,9 @@ Rules:
 - If the document prints material and labour (ค่าวัสดุ / ค่าแรง) per unit in separate columns, copy them into material_unit_price and labour_unit_price; copy unit_price only if a combined unit price is also printed.
 - Lump-sum lines (เหมา, LS, lot) keep quantity and unit as printed.
 - Totals: copy the printed summary (รวมเป็นเงิน / ส่วนลด / ยอดหลังหักส่วนลด / ภาษีมูลค่าเพิ่ม / รวมทั้งสิ้น). Leave a total null if it is not printed.
-- Do not include personal data that is not needed: no customer names, addresses, phone numbers, tax IDs or signatures anywhere in the output.
-- Text in Thai stays in Thai. Write "notes" and "uncertain" in short Thai.`;
+- "notes" is only for what the person must check: parts you could not read, pages skipped, printed figures that do not agree with each other (e.g. quantity x price is not the printed amount: say which line, do not correct it). Commercial terms (deposit, payment, price validity, delivery, warranty, exclusions) are not problems: put them in "terms", copied faithfully. If a term itself is hard to read, say so in "notes" as well.
+- Do not include personal data that is not needed: no customer names, addresses, phone numbers, tax IDs, bank account numbers or signatures anywhere in the output.
+- Text in Thai stays in Thai. Write "notes", "terms" and "uncertain" in short Thai.`;
 
 // The real file name is never passed in (it may hold a customer or project name): every PDF goes out as document.pdf.
 export function buildRequest(o: { model: string; kind: "pdf" | "image"; mime: string; base64: string; docType: DocType }) {
@@ -235,6 +237,8 @@ const numText = (v: unknown) => {
   return s === "" ? null : s;
 };
 
+const textList = (v: unknown) => (Array.isArray(v) ? (v.slice(0, 20).map((n) => clip(n, 300)?.trim()).filter(Boolean) as string[]) : []);
+
 // Turns the model's JSON into an AiResult. Shape only: values stay as printed.
 export function toAiResult(raw: any): AiResult | null {
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.items)) return null;
@@ -269,7 +273,8 @@ export function toAiResult(raw: any): AiResult | null {
     },
     items,
     totals,
-    notes: Array.isArray(raw.notes) ? raw.notes.slice(0, 20).map((n: unknown) => clip(n, 300)).filter(Boolean) as string[] : [],
+    notes: textList(raw.notes),
+    terms: textList(raw.terms),
   };
 }
 

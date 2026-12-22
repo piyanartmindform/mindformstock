@@ -579,13 +579,22 @@ export function ImportWizard({
           )}
           {(aiDoubts(ai.result).length > 0 || (!ai.result.mock && (ai.result.notes ?? []).length > 0)) && (
             <div className="mt-3 rounded-[9px] border border-[#f1d9a6] bg-[#fff8e8] px-3 py-2 text-sm text-[#6b4a07]" data-testid="ai-doubts">
-              <p className="font-semibold">AI แจ้งว่าอ่านไม่ชัด — ตรวจกับต้นฉบับเป็นพิเศษ</p>
+              <p className="font-semibold">AI แจ้งจุดที่ต้องตรวจกับต้นฉบับเป็นพิเศษ</p>
               <ul className="mt-1 list-disc pl-5">
                 {aiDoubts(ai.result).map((d) => (
                   <li key={d.rowNo}>แถว {d.rowNo}: {d.text}</li>
                 ))}
                 {!ai.result.mock && (ai.result.notes ?? []).map((n, i) => <li key={`n${i}`}>{n}</li>)}
               </ul>
+            </div>
+          )}
+          {(ai.result.terms ?? []).length > 0 && (
+            <div className="mt-3 rounded-[9px] border border-[#dfe5ea] bg-[#f8fafb] px-3 py-2 text-sm" data-testid="ai-terms">
+              <p className="font-semibold">เงื่อนไขการค้าในเอกสาร</p>
+              <ul className="mt-1 list-disc pl-5">
+                {(ai.result.terms ?? []).map((t, i) => <li key={i}>{t}</li>)}
+              </ul>
+              <p className="mt-1 text-xs text-muted">แสดงเพื่ออ้างอิง ไม่ถูกบันทึกลงใบเสนอราคาอัตโนมัติ</p>
             </div>
           )}
           <p className="mt-2 text-xs text-muted">

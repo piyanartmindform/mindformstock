@@ -279,3 +279,15 @@ test("call: one POST to <base>/responses with the key, no retry; network error a
   // no answer: unknown whether billed -> null, so the database keeps the reserve counted
   assert.equal(slow.cost, null);
 });
+
+test("commercial terms are kept apart from reading problems; a result without terms still reads", () => {
+  const r = ai.parseResponse("gpt-6.1-terra", 200, reply({ ...THAI_SPLIT, notes: ["มุมล่างขวาเลือน"], terms: ["มัดจำ 50%", "  ", "ยืนราคา 30 วัน"] }));
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.result.notes, ["มุมล่างขวาเลือน"]);
+  assert.deepEqual(r.result.terms, ["มัดจำ 50%", "ยืนราคา 30 วัน"]);
+  assert.deepEqual(ai.toAiResult(THAI_SPLIT).terms, []);
+  assert.ok(ai.RESULT_SCHEMA.required.includes("terms"));
+  assert.match(ai.INSTRUCTIONS, /not problems: put them in "terms"/);
+  // the reader still reports figures on the document that disagree (it lost this when "notes" was narrowed too far)
+  assert.match(ai.INSTRUCTIONS, /printed figures that do not agree/);
+});

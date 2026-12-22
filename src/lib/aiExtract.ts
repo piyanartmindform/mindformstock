@@ -34,7 +34,8 @@ export type AiResult = {
   items: AiItem[];
   // gross = before the bill discount; discount (+ its % when printed) = the bill discount; subtotal = before VAT
   totals: { gross?: string; discount?: string; discount_percent?: string; subtotal?: string; vat?: string; total?: string };
-  notes?: string[];
+  notes?: string[]; // only what must be checked against the original: unclear parts, printed figures that disagree
+  terms?: string[]; // commercial terms printed on the document (deposit, validity, delivery...). Not a warning
 };
 
 export type AiMode = "off" | "mock" | "live";

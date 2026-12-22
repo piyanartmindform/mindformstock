@@ -55,7 +55,8 @@ const result = (docNo: string, transport = "1500.00") => ({
     item({ group_name: "อื่น ๆ", description: "ค่าขนส่ง (เหมา)", unit: "งาน", quantity: "1", unit_price: transport, line_total: "1500.00" }),
   ],
   totals: { gross: "34000.00", discount: "1700.00", discount_percent: "5", subtotal: "32300.00", vat: "2261.00", total: "34561.00" },
-  notes: ["หน้า 3 เป็นเงื่อนไขการชำระเงิน ไม่มีรายการ"],
+  notes: ["หน้า 2 ขอบขวาถูกตัด อ่านได้ไม่ครบ"],
+  terms: ["มัดจำ 50%", "ยืนราคา 30 วัน"],
 });
 
 let fake: FakeOpenAI;
@@ -133,7 +134,11 @@ test("admin: switch AI on -> confirm sending -> read (fake OpenAI) -> correct a 
   // review: the existing Smart Import review, with the reader's doubts and the cost shown
   await expect(page.getByTestId("ai-cost")).toContainText("ค่าใช้จ่ายการอ่านครั้งนี้ $0.0240");
   await expect(page.getByTestId("ai-doubts")).toContainText("แถว 3: ส่วนลดพิมพ์จาง ตรวจอีกครั้ง");
-  await expect(page.getByTestId("ai-doubts")).toContainText("หน้า 3 เป็นเงื่อนไขการชำระเงิน");
+  await expect(page.getByTestId("ai-doubts")).toContainText("หน้า 2 ขอบขวาถูกตัด");
+  // commercial terms are shown on their own, never as a reading warning
+  await expect(page.getByTestId("ai-doubts")).not.toContainText("มัดจำ");
+  await expect(page.getByTestId("ai-terms")).toContainText("มัดจำ 50%");
+  await expect(page.getByTestId("ai-terms")).toContainText("ยืนราคา 30 วัน");
   await expect(page.getByTestId("import-summary")).toContainText("นำเข้า 3 รายการ");
   // the misread line: amount differs, so the totals do not match yet
   await expect(page.locator('li[data-row="4"]')).toContainText("1,300.00");
