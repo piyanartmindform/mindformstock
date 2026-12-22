@@ -35,6 +35,8 @@ export type QuotationItemInput = {
   // optional split of unit_price (Smart Import): both set and material + labour = unit_price, or both empty
   material_unit_price?: string;
   labour_unit_price?: string;
+  // the line's permanent id (kept across drafts and revisions: project costs are linked to it); null/absent = a new line
+  line_id?: string | null;
 };
 
 // unit price from a material / labour split, exact in satang; null when the split is empty or not two numbers

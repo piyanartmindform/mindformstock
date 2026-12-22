@@ -238,9 +238,25 @@ test("admin: Excel -> draft quotation with column mapping, then CSV -> next revi
   await expect(page.getByRole("alert").filter({ hasText: "ติ๊กยืนยัน" })).toBeVisible();
   expect((await rest<any[]>(`quotations_mf?project_id=eq.${pid}&select=id`)).length).toBe(1);
   await page.getByLabel("ตรวจแล้ว ยืนยันนำเข้าแม้ยอดไม่ตรง").check();
+  // costs follow a line across revisions: every row says which old line it is, and the admin must confirm the pairs
+  const pairs = page.getByTestId("line-match");
+  await expect(pairs.locator("select")).toHaveCount(3);
+  await expect(pairs.getByLabel("ตรวจการจับคู่แล้ว")).not.toBeChecked();
+  const old = await rest<any[]>(`quotation_items_mf?quotation_id=eq.${qid1}&select=line_id&order=line_no`);
+  await pairs.locator("select").nth(0).selectOption(old[0].line_id);
+  await pairs.locator("select").nth(1).selectOption(old[0].line_id);
+  await expect(pairs.getByRole("alert")).toContainText("มากกว่าหนึ่งแถว");
+  await pairs.locator("select").nth(1).selectOption(old[1].line_id);
+  await pairs.locator("select").nth(2).selectOption("");
+  await page.getByRole("button", { name: "สร้างฉบับร่างจาก 3 รายการ" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "ตรวจการจับคู่กับฉบับก่อน" })).toBeVisible();
+  await pairs.getByLabel("ตรวจการจับคู่แล้ว").check();
   await page.getByRole("button", { name: "สร้างฉบับร่างจาก 3 รายการ" }).click();
   await expect(page).toHaveURL(/\?imported=1$/);
   const qid2 = page.url().match(/quotes\/([0-9a-f-]{36})/)![1];
+  const kept = await rest<any[]>(`quotation_items_mf?quotation_id=eq.${qid2}&select=line_id&order=line_no`);
+  expect(kept.slice(0, 2)).toEqual(old.slice(0, 2));
+  expect(old.map((o) => o.line_id)).not.toContain(kept[2].line_id);
   // kept for later review: stored by the database, shown on the quotation without the ?imported notice
   const [ex2] = await rest<any[]>(`document_extractions_mf?quotation_id=eq.${qid2}&select=warnings,result`);
   expect(ex2.result.totals_check.mismatch).toBe(true);

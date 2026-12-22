@@ -160,6 +160,7 @@ export function QuotationForm({
         unit_price: dec(it.unit_price, 2),
         discount_amount: dec(it.discount_amount, 2),
         product_id: null,
+        line_id: it.line_id ?? null, // always sent: null = new line
         // both keys always sent (null = no split): the database refuses a payload without them for lines that have one
         material_unit_price: isSplit(it) ? dec(it.material_unit_price ?? "", 2) : null,
         labour_unit_price: isSplit(it) ? dec(it.labour_unit_price ?? "", 2) : null,

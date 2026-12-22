@@ -44,9 +44,11 @@ import {
   type TotalKey,
 } from "@/lib/importMapping";
 import { VAT_MODE_LABEL, formatBaht, formatQty, lineTotal, previewTotals, scaledToString, toScaled, vatRateScaled, type VatMode } from "@/lib/quotations";
+import { lineName, suggestLineMatches } from "@/lib/costing";
 import { btnPrimary, btnSecondary } from "../../../../ui";
 
-export type ImportTarget = { baseId: string | null; label: string; blocked: string | null };
+export type BaseLine = { line_id: string; line_no: number; item_code: string | null; description: string; quantity: number; unit: string | null };
+export type ImportTarget = { baseId: string | null; label: string; blocked: string | null; lines: BaseLine[] };
 export type ImportPurpose = "sales" | "supplier";
 export type SavedMapping = { id: string; header_hash: string; spec: MappingSpec; use_count: number };
 
@@ -128,6 +130,10 @@ export function ImportWizard({
   // reader result corrections: row index -> column index -> new text (the reader's own result stays as it was)
   const [edits, setEdits] = useState<Record<number, Record<number, string>>>({});
   const [editing, setEditing] = useState<number | null>(null);
+  // next revision of an existing set: file row number -> the previous revision's line it is ("" = new line).
+  // Rows not touched show the suggestion; nothing is used until the admin ticks that the pairs were checked.
+  const [lineMatch, setLineMatch] = useState<Record<number, string>>({});
+  const [ackedMatch, setAckedMatch] = useState<string | null>(null);
 
   // money in the document's currency: a supplier price is shown as quoted, never converted
   const money = (n: number | string) => (isSupplier ? formatMoney(n, currency) : formatBaht(n));
@@ -251,6 +257,14 @@ export function ImportWizard({
   const body = parsed.filter((r) => !tail.includes(r));
   const shown = onlyIssues ? body.filter((r) => r.kind === "invalid" || r.detected || (r.kind === "item" && r.note)) : body;
   const chosen = targets.find((t) => t.baseId === target);
+  // project costs follow a sales line across revisions, so an imported revision says which old line each row is
+  const matching = !isSupplier && target !== "new" && !!chosen?.lines.length;
+  const suggested = matching ? suggestLineMatches(items, chosen!.lines) : [];
+  const matchOf = suggested.map((s, i) => lineMatch[included[i].rowNo] ?? s);
+  const matched = matchOf.filter(Boolean);
+  const duplicateMatch = new Set(matched).size !== matched.length;
+  const matchKey = `${target}|${matchOf.map((m, i) => `${included[i].rowNo}:${m}`).join(",")}`;
+  const ackMatch = ackedMatch === matchKey; // any change to the rows or the pairs asks for the tick again
 
   // bill discount: baht, or % of the lines' total (converted here; the database stores baht)
   const grossSatang = items.reduce((s, i) => s + (toScaled(lineTotal(i).toFixed(2), 2) as bigint), ZERO);
@@ -411,6 +425,10 @@ export function ImportWizard({
       if (!seriesName.trim()) return "กรุณาตั้งชื่อชุดใบเสนอราคา";
       if (!docNo.trim()) return "กรุณากรอกเลขที่เอกสาร";
     } else if (!chosen || chosen.blocked) return chosen?.blocked ?? "กรุณาเลือกชุดใบเสนอราคา";
+    if (matching) {
+      if (duplicateMatch) return "รายการเดิมหนึ่งรายการจับคู่ได้กับบรรทัดเดียว — ตรวจการจับคู่กับฉบับก่อน";
+      if (!ackMatch) return "ตรวจการจับคู่กับฉบับก่อน แล้วติ๊กยืนยันก่อนนำเข้า";
+    }
     if (vatRateScaled({ vat_mode: vatMode, vat_rate: vatRate }) === null) return "อัตรา VAT ต้องเป็นตัวเลข 0–100";
     if (discountSatang === null || discountSatang < ZERO)
       return discMode === "percent" ? "ส่วนลดท้ายเอกสารต้องเป็น % ระหว่าง 0–100" : "ส่วนลดท้ายเอกสารต้องเป็นตัวเลขไม่ติดลบ";
@@ -453,7 +471,7 @@ export function ImportWizard({
     ];
     const common = {
       p_document_id: doc.id,
-      p_items: items.map((it) => ({
+      p_items: items.map((it, i) => ({
         item_code: it.item_code,
         description: it.description,
         group_name: it.group_name,
@@ -461,6 +479,7 @@ export function ImportWizard({
         quantity: dec(it.quantity, 3),
         unit_price: dec(it.unit_price, 2),
         discount_amount: dec(it.discount_amount, 2),
+        ...(isSupplier ? {} : { line_id: matching ? matchOf[i] || null : null }), // null = a new line
         // both keys always sent (null = no split), as the quotation form does
         ...(it.material_unit_price !== undefined && it.labour_unit_price !== undefined
           ? { material_unit_price: dec(it.material_unit_price, 2), labour_unit_price: dec(it.labour_unit_price, 2) }
@@ -1075,6 +1094,45 @@ export function ImportWizard({
           </div>
         </div>
       </section>
+
+      {matching && items.length > 0 && (
+        <section className={section} data-testid="line-match">
+          <h2 className={stepTitle}>จับคู่กับรายการในฉบับก่อน</h2>
+          <p className="mb-3 text-xs text-muted">
+            ต้นทุนที่ผูกไว้จะตามรายการเดิมมาในฉบับใหม่ ระบบเสนอคู่จากรหัสและรายละเอียดเท่านั้น กรุณาตรวจทุกแถว ถ้าไม่แน่ใจให้เลือก &ldquo;รายการใหม่&rdquo;
+          </p>
+          <ul className="divide-y divide-line rounded-[11px] border border-line">
+            {items.map((it, i) => (
+              <li key={included[i].rowNo} className="grid gap-1.5 px-3 py-2.5 md:grid-cols-2 md:items-center md:gap-4">
+                <label htmlFor={`match-${i}`} className="min-w-0 text-sm text-ink">
+                  <span className="font-semibold">{lineName(it)}</span> <span className="text-muted">· {formatQty(it.quantity)} {it.unit}</span>
+                </label>
+                <select
+                  id={`match-${i}`}
+                  value={matchOf[i]}
+                  onChange={(e) => setLineMatch((m) => ({ ...m, [included[i].rowNo]: e.target.value }))}
+                  className={control}
+                >
+                  <option value="">รายการใหม่</option>
+                  {chosen!.lines.map((l) => (
+                    <option key={l.line_id} value={l.line_id}>{lineName(l).slice(0, 80)} · {formatQty(l.quantity)} {l.unit ?? ""}</option>
+                  ))}
+                </select>
+              </li>
+            ))}
+          </ul>
+          {chosen!.lines.some((l) => !matchOf.includes(l.line_id)) && (
+            <p className="mt-3 text-sm text-[#6b4a07]">
+              ไม่อยู่ในฉบับใหม่: {chosen!.lines.filter((l) => !matchOf.includes(l.line_id)).map((l) => lineName(l)).join(", ")} — ถ้ามีต้นทุนผูกอยู่ ระบบจะแจ้งให้ย้ายหรือนำออกหลังยืนยันฉบับใหม่
+            </p>
+          )}
+          {duplicateMatch && <p role="alert" className="mt-3 text-sm font-semibold text-[#b2433d]">มีรายการเดิมที่ถูกเลือกมากกว่าหนึ่งแถว</p>}
+          <label className="mt-3 flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-semibold text-ink md:min-h-9">
+            <input type="checkbox" checked={ackMatch} onChange={(e) => setAckedMatch(e.target.checked ? matchKey : null)} className="h-5 w-5 accent-[#2B9ED4]" />
+            ตรวจการจับคู่แล้ว
+          </label>
+        </section>
+      )}
 
       {mismatches.length > 0 && (
         <div role="alert" className="rounded-[12px] border border-[#e8a9a3] bg-[#fdebe9] p-4 text-sm text-[#8e2f2a]" data-testid="totals-mismatch">

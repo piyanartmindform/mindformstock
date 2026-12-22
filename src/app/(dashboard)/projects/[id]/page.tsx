@@ -15,6 +15,8 @@ import {
 import { QUOTATION_STATUS_LABEL, QUOTATION_STATUS_TONE, formatBaht, type QuotationStatus } from "@/lib/quotations";
 import { SUPPLIER_QUOTE_STATUS_LABEL, SUPPLIER_QUOTE_STATUS_TONE, formatMoney, type SupplierQuoteStatus } from "@/lib/supplierQuotes";
 import { aiReadMode } from "@/lib/aiGate";
+import type { Costing } from "@/lib/costing";
+import { ProjectCosts } from "./costs/ProjectCosts";
 import { ProjectDocuments, type DocRow } from "./documents/ProjectDocuments";
 import { PageHeading, StatCard, Panel, PanelHead, StatusPill, EmptyState, RowTable, Row, btnPrimary, btnSecondary, linkText } from "../ui";
 
@@ -27,6 +29,7 @@ const TABS = [
   ["sales", "ประวัติขายออก"],
   ["quotes", "ใบเสนอราคา"], // admin only (sales)
   ["supplier", "ราคา Supplier"], // admin only (costs, never counted as sales value)
+  ["cost", "ต้นทุนและกำไร"], // admin only (estimates; Phase 3A)
   ["documents", "เอกสาร"], // admin only
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -38,7 +41,7 @@ export default async function ProjectDetailPage({
   searchParams,
 }: {
   params: { id: string };
-  searchParams: { saved?: string; tab?: string };
+  searchParams: { saved?: string; tab?: string; costSaved?: string };
 }) {
   const supabase = createClient();
   const [role, { data: project, error }] = await Promise.all([
@@ -61,7 +64,7 @@ export default async function ProjectDetailPage({
   if (!project) notFound();
 
   const isAdmin = role === "admin";
-  const tabs = TABS.filter(([k]) => !["quotes", "supplier", "documents"].includes(k) || isAdmin);
+  const tabs = TABS.filter(([k]) => !["quotes", "supplier", "cost", "documents"].includes(k) || isAdmin);
   const tab: Tab = tabs.some(([k]) => k === searchParams.tab) ? (searchParams.tab as Tab) : "overview";
   const status = project.status as ProjectStatus;
   const isOpen = OPEN_PROJECT_STATUSES.includes(status);
@@ -112,6 +115,8 @@ export default async function ProjectDetailPage({
           .eq("project_id", project.id)
           .order("created_at", { ascending: false })
     : null;
+  // estimated costs and profit: computed by the database, asked for only when its tab is open
+  const costRes = tab === "cost" ? await supabase.rpc("get_project_costing", { p_project_id: project.id }) : null;
   const supplierQuotes = (supplierRes?.data ?? []) as any[];
   const docs = (docsRes?.data ?? []) as unknown as DocRow[];
   const quotes = (quotesRes?.data ?? []) as any[];
@@ -140,6 +145,7 @@ export default async function ProjectDetailPage({
     sales: outsCount,
     quotes: series.length,
     supplier: supplierQuotes.filter((x) => x.status !== "void").length,
+    cost: null,
     documents: docs.filter((d) => !d.archived_at).length,
   };
 
@@ -191,7 +197,7 @@ export default async function ProjectDetailPage({
         </p>
       )}
 
-      {isAdmin && (
+      {isAdmin && tab !== "cost" && ( // the cost tab shows the same value in its own cards
         <Link href={`/projects/${project.id}?tab=quotes`} className="block rounded-[14px] focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-[#9dd8f4]">
           <StatCard
             label="มูลค่างาน (ก่อน VAT)"
@@ -237,6 +243,20 @@ export default async function ProjectDetailPage({
           );
         })}
       </nav>
+
+      {tab === "cost" &&
+        (costRes?.error || !costRes?.data ? (
+          <p role="alert" className="rounded-[10px] border border-[#f3c9c5] bg-[#fdebe9] px-4 py-3 text-sm text-[#9b2f29]">
+            โหลดต้นทุนไม่สำเร็จ — ลองรีเฟรชหน้าอีกครั้ง
+          </p>
+        ) : (
+          <ProjectCosts
+            projectId={project.id}
+            costing={costRes.data as Costing}
+            recordedSupplierQuotes={supplierQuotes.filter((x) => x.status === "recorded").length}
+            saved={searchParams.costSaved === "1"}
+          />
+        ))}
 
       {tab === "overview" && (
         <>

@@ -120,7 +120,7 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
   if (purpose === "sales") {
     const { data: quotes } = await supabase
       .from("quotations_mf")
-      .select("id, series_id, doc_no, revision_no, status, series:quotation_series_mf(name)")
+      .select("id, series_id, doc_no, revision_no, status, series:quotation_series_mf(name), items:quotation_items_mf(line_id, line_no, item_code, description, quantity, unit)")
       .eq("project_id", params.id)
       .order("revision_no", { ascending: false });
     // each set can take the import as its next revision, based on its confirmed (or last superseded) revision
@@ -131,6 +131,7 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
       const base = revs.find((r) => r.status === "confirmed") ?? revs.find((r) => r.status === "superseded");
       targets.push({
         baseId: base?.id ?? null,
+        lines: ((base?.items ?? []) as any[]).sort((a, b) => a.line_no - b.line_no),
         label: `${revs[0].series?.name ?? ""} — ${base ? `ฉบับแก้ไขต่อจาก ${base.doc_no} Rev.${base.revision_no}` : "ไม่มีฉบับที่ยืนยัน"}`,
         blocked: draft
           ? `ชุดนี้มีฉบับร่าง Rev.${draft.revision_no} อยู่แล้ว — แก้ไขฉบับร่างนั้น หรือยืนยันก่อน`
