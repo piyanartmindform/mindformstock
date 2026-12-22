@@ -207,14 +207,19 @@ record("E3 the failed request id answers 'failed' with its message (the app show
 // review round 1 (Codex): spend = real cost
 const r3c = await reserve(db, DOC1);
 await finish(db, r3c.extraction_id, { error: "ผู้ให้บริการ AI จำกัดการใช้งานหรือวงเงินหมด (HTTP 429)", in: null, out: null, cost: 0 });
-record("E4 the provider answered with an error (not billed): cost 0, not the reserve", num((await row(db, r3c.extraction_id)).est_cost_usd) === 0);
+record("E4 the provider refused the request (HTTP 4xx, not billed): cost 0, not the reserve", num((await row(db, r3c.extraction_id)).est_cost_usd) === 0);
+// review round 2 (Codex): HTTP 5xx without usage = unknown cost, like a timeout
+const r3e = await reserve(db, DOC1);
+await finish(db, r3e.extraction_id, { error: "ผู้ให้บริการ AI ขัดข้อง (HTTP 503)", in: null, out: null, cost: null });
+const x3e = await row(db, r3e.extraction_id);
+record("E5 HTTP 5xx without usage: failed, the reserve stays counted", x3e.status === "failed" && num(x3e.est_cost_usd) === 0.12, JSON.stringify(x3e));
 const r3d = await reserve(db, DOC1);
 await finish(db, r3d.extraction_id, { in: 2604, out: 378, cost: 0.000974 });
 record("C1 a real cost below a tenth of a cent is stored exactly (6 decimals)", num((await row(db, r3d.extraction_id)).est_cost_usd) === 0.000974);
 await q(db, "select discard_ai_extraction($1)", [r3d.extraction_id]);
 st = await status(db);
-record("ST2 status separates the part of the spend that is only a reserve (no answer: timeout) from known costs",
-  num(st.month_held_usd) === 0.12 && Math.abs(num(st.month_spent_usd) - (0.024 + 0.12 + 0.0006 + 0 + 0.000974)) < 1e-9, JSON.stringify(st));
+record("ST2 status separates the part of the spend that is only a reserve (timeout, HTTP 5xx) from known costs",
+  num(st.month_held_usd) === 0.24 && Math.abs(num(st.month_spent_usd) - (0.024 + 0.12 + 0.12 + 0.0006 + 0 + 0.000974)) < 1e-9, JSON.stringify(st));
 
 // --- stale running read ---
 const r4 = await reserve(db, DOC2);

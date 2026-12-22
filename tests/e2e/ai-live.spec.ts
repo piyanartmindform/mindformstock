@@ -123,9 +123,11 @@ test("admin: switch AI on -> confirm sending -> read (fake OpenAI) -> correct a 
   expect(req.body.text.format.strict).toBe(true);
   const file = req.body.input[0].content[0];
   expect(file.type).toBe("input_file");
+  expect(file.filename).toBe("document.pdf"); // review round 2: never the real file name
   expect(file.file_data).toBe(`data:application/pdf;base64,${pdfCopy("supplier-quote-3pages.pdf").toString("base64")}`);
   const bodyText = JSON.stringify(req.body);
   expect(bodyText).not.toContain(projectName);
+  expect(bodyText).not.toContain("supplier-quote-3pages");
   expect(bodyText).not.toContain("ลูกค้าทดสอบ");
 
   // review: the existing Smart Import review, with the reader's doubts and the cost shown
@@ -180,7 +182,7 @@ test("admin: switch AI on -> confirm sending -> read (fake OpenAI) -> correct a 
   page.once("dialog", (d) => d.accept());
   await page.getByTestId("ai-discard").click();
   await expect(readButton(page)).toBeVisible();
-  fake.queue.push({ status: 429, body: { error: { message: "Rate limit reached" } } });
+  fake.queue.push({ status: 429, body: { error: { message: "LEAK Rate limit reached for org-123" } } });
   await confirmAndRead(page);
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toContainText("วงเงินหมด", { timeout: 30_000 });
   expect(fake.requests.length).toBe(callsBefore + 1);
@@ -190,12 +192,29 @@ test("admin: switch AI on -> confirm sending -> read (fake OpenAI) -> correct a 
   expect(Number(reads[1].est_cost_usd)).toBe(0); // the provider answered with an error: not billed, so no cost
   expect(reads[1].error).toContain("429");
 
-  // spend shown in Settings = what the database counted (the real costs only)
+  // review round 2: HTTP 5xx without usage = unknown whether billed -> the reserve (3 pages: $0.10) stays counted
+  await page.reload(); // a new visit = a new request id
+  fake.queue.push({ status: 503, body: { error: { message: "LEAK upstream failure sk-proj-abc" } } });
+  await confirmAndRead(page);
+  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toContainText("HTTP 503", { timeout: 30_000 });
+  await expect(page.locator("body")).not.toContainText("LEAK");
+  expect(fake.requests.length).toBe(callsBefore + 2);
+  const failed = await rest<any[]>(`document_extractions_mf?document_id=eq.${doc2.id}&status=eq.failed&select=request_id,est_cost_usd,error&order=created_at`);
+  expect(failed.map((r) => Number(r.est_cost_usd))).toEqual([0, 0.1]);
+  // the provider's own text is neither stored nor returned (also when the same request is asked again)
+  expect(JSON.stringify(failed)).not.toContain("LEAK");
+  const again = await page.request.post("/api/documents/extract", { data: live({ document_id: doc2.id, request_id: failed[1].request_id }) });
+  expect(again.status()).toBe(400);
+  expect((await again.json()).error).toBe("ผู้ให้บริการ AI ขัดข้อง (HTTP 503)");
+  expect(fake.requests.length).toBe(callsBefore + 2);
+
+  // spend shown in Settings = what the database counted (real costs + the reserve of the 503)
   const spentAfter = Number(localRead("select coalesce(sum(est_cost_usd), 0) from public.document_extractions_mf where method = 'ai' and model <> 'mock'"));
-  expect(spentAfter).toBeCloseTo(spentBefore + 0.024, 6);
+  expect(spentAfter).toBeCloseTo(spentBefore + 0.024 + 0.1, 6);
   await page.goto("/settings/ai");
   await expect(page.getByTestId("ai-spent")).toContainText(spentAfter < 1 ? `$${spentAfter.toFixed(4)}` : `$${spentAfter.toFixed(2)}`);
-  await expect(page.getByTestId("ai-cost-rules")).toContainText("OpenAI ตอบว่าผิดพลาด = ไม่มีค่าใช้จ่าย");
+  await expect(page.getByTestId("ai-cost-rules")).toContainText("OpenAI ขัดข้อง (HTTP 5xx) หรือไม่ได้รับคำตอบ = นับยอดที่กันไว้");
+  await expect(page.getByTestId("ai-held")).toBeVisible();
 
   // switch off (a test database goes back to its mock reader): the real reader is no longer offered
   page.once("dialog", (d) => d.accept());
@@ -204,7 +223,7 @@ test("admin: switch AI on -> confirm sending -> read (fake OpenAI) -> correct a 
   await page.goto(`/projects/${pid2}/documents/${doc2.id}/import`);
   await expect(page.getByRole("button", { name: "อ่านข้อมูล (จำลอง)" })).toBeVisible();
   const r = await page.request.post("/api/documents/extract", { data: { document_id: doc2.id, request_id: crypto.randomUUID() } });
-  expect(fake.requests.length).toBe(callsBefore + 1); // mock mode: nothing sent to the provider (no confirmation needed)
+  expect(fake.requests.length).toBe(callsBefore + 2); // mock mode: nothing sent to the provider (no confirmation needed)
   expect(r.ok()).toBe(true);
 });
 

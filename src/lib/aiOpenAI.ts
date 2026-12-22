@@ -195,11 +195,12 @@ Rules:
 - Do not include personal data that is not needed: no customer names, addresses, phone numbers, tax IDs or signatures anywhere in the output.
 - Text in Thai stays in Thai. Write "notes" and "uncertain" in short Thai.`;
 
-export function buildRequest(o: { model: string; kind: "pdf" | "image"; mime: string; fileName: string; base64: string; docType: DocType }) {
+// The real file name is never passed in (it may hold a customer or project name): every PDF goes out as document.pdf.
+export function buildRequest(o: { model: string; kind: "pdf" | "image"; mime: string; base64: string; docType: DocType }) {
   const purpose = o.docType === "supplier_quote" ? "a supplier's quotation/price list sent to us (our cost)" : "a sales quotation";
   const file =
     o.kind === "pdf"
-      ? { type: "input_file", filename: o.fileName.replace(/[^\w.\- ]/g, "_").slice(0, 100) || "document.pdf", file_data: `data:application/pdf;base64,${o.base64}` }
+      ? { type: "input_file", filename: "document.pdf", file_data: `data:application/pdf;base64,${o.base64}` }
       : { type: "input_image", image_url: `data:${o.mime};base64,${o.base64}`, detail: "high" };
   return {
     model: o.model,
@@ -272,21 +273,24 @@ export function toAiResult(raw: any): AiResult | null {
   };
 }
 
+// Error texts are ours only: nothing the provider wrote (error.message/code, incomplete reason, refusal text) is kept,
+// because it can quote the key, the account or the document, and the text is stored and shown to the admin.
 export function parseResponse(model: string, httpStatus: number, body: any): ReadOutcome {
   const usage = usageOf(body);
   const cost = usage ? costUsd(model, usage) : null;
   if (httpStatus < 200 || httpStatus >= 300) {
-    const msg = String(body?.error?.message ?? "").slice(0, 200);
     const why =
       httpStatus === 401 ? "คีย์ API ไม่ถูกต้อง" :
       httpStatus === 429 ? "ผู้ให้บริการ AI จำกัดการใช้งานหรือวงเงินหมด" :
       httpStatus >= 500 ? "ผู้ให้บริการ AI ขัดข้อง" : "ผู้ให้บริการ AI ไม่รับไฟล์นี้";
-    // an error answer means the request was not processed: no tokens, not billed (unless usage says otherwise)
-    return { ok: false, error: `${why} (HTTP ${httpStatus}${msg ? `: ${msg}` : ""})`, usage, cost: cost ?? 0 };
+    // no usage in the answer: 4xx = the request was refused before any work, not billed -> 0. Anything else (5xx) may
+    // have failed after the work was done: unknown whether billed -> null, the reserve stays counted (as for a timeout)
+    const refused = httpStatus >= 400 && httpStatus < 500;
+    return { ok: false, error: `${why} (HTTP ${httpStatus})`, usage, cost: cost ?? (refused ? 0 : null) };
   }
   if (body?.status === "incomplete") {
     const r = body?.incomplete_details?.reason;
-    return { ok: false, error: r === "max_output_tokens" ? "เอกสารยาวเกินไปสำหรับการอ่านครั้งเดียว — แยกไฟล์เป็นส่วน ๆ" : `อ่านไม่จบ (${r ?? "incomplete"})`, usage, cost };
+    return { ok: false, error: r === "max_output_tokens" ? "เอกสารยาวเกินไปสำหรับการอ่านครั้งเดียว — แยกไฟล์เป็นส่วน ๆ" : "AI อ่านเอกสารไม่จบ", usage, cost };
   }
   const content = (Array.isArray(body?.output) ? body.output : []).flatMap((o: any) => (o?.type === "message" && Array.isArray(o.content) ? o.content : []));
   const refusal = content.find((c: any) => c?.type === "refusal");

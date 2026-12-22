@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
   if (r.status !== "reserved") return NextResponse.json(r); // exists / reused / extracted / applied: nothing to pay
 
   const out = await readWithOpenAI(
-    buildRequest({ model, kind, mime: doc.mime_type, fileName: doc.file_name, base64: Buffer.from(bytes).toString("base64"), docType: doc.doc_type }),
+    buildRequest({ model, kind, mime: doc.mime_type, base64: Buffer.from(bytes).toString("base64"), docType: doc.doc_type }),
   );
   const { data: done, error: fErr } = await supabase.rpc("ai_finish_read", {
     p_extraction_id: r.extraction_id,

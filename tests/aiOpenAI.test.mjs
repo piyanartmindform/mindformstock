@@ -112,7 +112,7 @@ test("cost shown to the admin: usual range per page from measured reads, always 
 });
 
 test("request: store=false, strict JSON schema, low reasoning, output cap, only the file + fixed text", () => {
-  const r = ai.buildRequest({ model: "gpt-6.1-terra", kind: "pdf", mime: "application/pdf", fileName: "ใบเสนอราคา ลูกค้า.pdf", base64: "QUJD", docType: "sales_quote" });
+  const r = ai.buildRequest({ model: "gpt-6.1-terra", kind: "pdf", mime: "application/pdf", base64: "QUJD", docType: "sales_quote" });
   assert.equal(r.store, false);
   assert.equal(r.text.format.type, "json_schema");
   assert.equal(r.text.format.strict, true);
@@ -121,11 +121,14 @@ test("request: store=false, strict JSON schema, low reasoning, output cap, only 
   const [file, text] = r.input[0].content;
   assert.equal(file.type, "input_file");
   assert.equal(file.file_data, "data:application/pdf;base64,QUJD");
-  assert.doesNotMatch(file.filename, /[ก-๙]/); // the file name is not sent in Thai (it may hold a customer name)
+  assert.equal(file.filename, "document.pdf"); // never the real name (it may hold a customer name)
+  // even a caller that passes the real name can't get it into the request
+  const named = ai.buildRequest({ model: "gpt-6.1-terra", kind: "pdf", mime: "application/pdf", fileName: "Quote ACME-Customer.pdf", base64: "QUJD", docType: "sales_quote" });
+  assert.deepEqual(named, r);
   assert.equal(text.type, "input_text");
   assert.match(r.instructions, /NEVER calculate/);
   assert.match(r.instructions, /Do not guess/);
-  const img = ai.buildRequest({ model: "gpt-5.6-luna", kind: "image", mime: "image/png", fileName: "p.png", base64: "QUJD", docType: "supplier_quote" });
+  const img = ai.buildRequest({ model: "gpt-5.6-luna", kind: "image", mime: "image/png", base64: "QUJD", docType: "supplier_quote" });
   assert.deepEqual(img.input[0].content[0], { type: "input_image", image_url: "data:image/png;base64,QUJD", detail: "high" });
   assert.match(img.input[0].content[1].text, /supplier/);
 });
@@ -205,9 +208,8 @@ test("failures: HTTP error, incomplete, refusal, bad JSON, no usage — each a c
   const e429 = ai.parseResponse("gpt-6.1-terra", 429, { error: { message: "Rate limit" } });
   assert.equal(e429.ok, false);
   assert.match(e429.error, /429/);
-  // an error answer was not processed: no cost (not the reserve)
-  assert.equal(e429.cost, 0);
-  assert.equal(ai.parseResponse("gpt-6.1-terra", 500, null).cost, 0);
+  // refused before any work: no cost (not the reserve)
+  for (const s of [400, 401, 413, 429]) assert.equal(ai.parseResponse("gpt-6.1-terra", s, { error: { message: "x" } }).cost, 0);
   const inc = ai.parseResponse("gpt-6.1-terra", 200, { status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [], usage: usage(5000, 16000) });
   assert.equal(inc.ok, false);
   assert.match(inc.error, /ยาวเกินไป/);
@@ -220,13 +222,44 @@ test("failures: HTTP error, incomplete, refusal, bad JSON, no usage — each a c
   assert.equal(nouse.ok, false);
 });
 
+test("HTTP 5xx: without usage the cost is unknown (null -> the reserve stays counted); with usage it is the real cost", () => {
+  for (const s of [500, 502, 503, 504, 529])
+    for (const body of [null, {}, { error: { message: "x" } }, { usage: null }]) {
+      const r = ai.parseResponse("gpt-6.1-terra", s, body);
+      assert.deepEqual([r.ok, r.usage, r.cost], [false, null, null], `${s}`);
+    }
+  const known = ai.parseResponse("gpt-6.1-terra", 500, { error: { message: "x" }, usage: usage(2604, 367) });
+  assert.equal(known.cost, 0.004439);
+});
+
+test("errors: nothing the provider wrote reaches the message (stored and shown)", async () => {
+  const LEAK = "LEAK-sk-proj-abc org-123 ACME";
+  const bodies = [
+    ...[400, 401, 403, 404, 413, 429, 500, 503].map((s) => [s, { error: { message: LEAK, code: LEAK, type: LEAK, param: LEAK } }]),
+    [200, { status: "incomplete", incomplete_details: { reason: LEAK }, output: [], usage: usage(10, 1) }],
+    [200, { status: "failed", error: { message: LEAK, code: LEAK }, output: [], usage: usage(10, 1) }],
+    [200, { status: "completed", output: [{ type: "message", content: [{ type: "refusal", refusal: LEAK }] }], usage: usage(10, 1) }],
+    [200, { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: LEAK }] }], usage: usage(10, 1) }],
+  ];
+  for (const [s, body] of bodies) {
+    const r = ai.parseResponse("gpt-6.1-terra", s, body);
+    assert.equal(r.ok, false);
+    assert.ok(r.error.length > 0);
+    assert.doesNotMatch(JSON.stringify(r), /LEAK|sk-|org-|ACME/, `HTTP ${s}`);
+  }
+  // a network failure's own text (host, address) is not passed on either
+  const req = ai.buildRequest({ model: "gpt-6.1-terra", kind: "pdf", mime: "application/pdf", base64: "QUJD", docType: "sales_quote" });
+  const down = await ai.readWithOpenAI(req, { OPENAI_API_KEY: "k" }, async () => { throw new TypeError(LEAK); });
+  assert.doesNotMatch(JSON.stringify(down), /LEAK/);
+});
+
 test("call: one POST to <base>/responses with the key, no retry; network error and timeout reported", async () => {
   const calls = [];
   const fake = async (url, init) => {
     calls.push({ url, init });
     return new Response(JSON.stringify(reply(THAI_SPLIT)), { status: 200 });
   };
-  const req = ai.buildRequest({ model: "gpt-6.1-terra", kind: "pdf", mime: "application/pdf", fileName: "a.pdf", base64: "QUJD", docType: "sales_quote" });
+  const req = ai.buildRequest({ model: "gpt-6.1-terra", kind: "pdf", mime: "application/pdf", base64: "QUJD", docType: "sales_quote" });
   const ok = await ai.readWithOpenAI(req, { OPENAI_API_KEY: "test-key", OPENAI_BASE_URL: "http://127.0.0.1:9/v1/" }, fake);
   assert.equal(ok.ok, true);
   assert.equal(calls.length, 1);

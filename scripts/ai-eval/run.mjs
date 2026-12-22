@@ -126,7 +126,7 @@ outer: for (const c of CASES) {
       console.log(`STOP: ${c.id}/${model} could cost up to $${reserve.toFixed(4)}; spent $${spent.toFixed(4)} of $${BUDGET}`);
       break outer;
     }
-    const req = ai.buildRequest({ model, kind, mime: kind === "pdf" ? "application/pdf" : "image/jpeg", fileName: file.pathname.split("/").pop(), base64: bytes.toString("base64"), docType: c.id.includes("supplier") ? "supplier_quote" : "sales_quote" });
+    const req = ai.buildRequest({ model, kind, mime: kind === "pdf" ? "application/pdf" : "image/jpeg", base64: bytes.toString("base64"), docType: c.id.includes("supplier") ? "supplier_quote" : "sales_quote" });
     const t0 = Date.now();
     // --dry: no call; the expected answer is scored against itself (checks the scoring, costs nothing)
     const saved = new URL(`${c.id}.${model}.json`, OUT);

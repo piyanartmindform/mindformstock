@@ -94,7 +94,7 @@ begin
     'environment', coalesce(s.environment, 'production'),
     'monthly_budget_usd', coalesce(s.ai_monthly_budget_usd, 0),
     'month_spent_usd', mf_ai_month_spent(),
-    -- part of the spend that is a reserve, not a known cost: reads still running, or ended without an answer
+    -- part of the spend that is a reserve, not a known cost: reads still running, or ended without a known cost
     'month_held_usd', (select coalesce(sum(est_cost_usd), 0) from document_extractions_mf
                        where method = 'ai' and model is distinct from 'mock' and created_at >= mf_ai_period_start('month')
                          and status in ('pending', 'failed') and input_tokens is null),
@@ -239,7 +239,8 @@ begin
 end $$;
 
 -- p_error set = the read failed. Cost: what the app passes (the real one from the provider's usage; 0 when the provider
--- answered with an error, which is not billed); null = no answer at all (timeout), so the reserve stays counted.
+-- refused the request, HTTP 4xx, which is not billed); null = unknown (no answer, or HTTP 5xx without usage), so the
+-- reserve stays counted. p_error is the app's own text, never the provider's.
 create or replace function ai_finish_read(
   p_extraction_id uuid, p_result jsonb, p_input_tokens int, p_output_tokens int, p_cost_usd numeric, p_error text default null
 ) returns jsonb

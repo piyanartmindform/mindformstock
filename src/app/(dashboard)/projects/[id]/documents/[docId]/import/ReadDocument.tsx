@@ -91,7 +91,7 @@ export function ReadDocument({ documentId, fileName, cancelHref, live }: { docum
           </dl>
           <p className="text-xs text-muted">
             ยอดที่กันไว้คือค่าประมาณสูงสุดของไฟล์นี้ หลังอ่านระบบบันทึกค่าใช้จ่ายจริงตามจำนวน token ที่ OpenAI แจ้ง (ปกติต่ำกว่ามาก)
-            · ถ้า OpenAI ตอบว่าผิดพลาด ไม่มีค่าใช้จ่าย · ถ้าไม่ได้รับคำตอบ (หมดเวลา) จะนับยอดที่กันไว้ เพราะไม่ทราบว่าถูกคิดเงินหรือไม่
+            · ถ้า OpenAI ไม่รับคำขอ ไม่มีค่าใช้จ่าย · ถ้า OpenAI ขัดข้องหรือไม่ได้รับคำตอบ (หมดเวลา) จะนับยอดที่กันไว้ เพราะไม่ทราบว่าถูกคิดเงินหรือไม่
             · ไม่เกิน {live.maxPages} หน้าต่อไฟล์ · AI คัดลอกตัวเลขตามที่พิมพ์ ไม่คำนวณหรือเดาเอง
           </p>
           <label className="flex min-h-[44px] cursor-pointer items-start gap-2 text-ink md:min-h-9">
