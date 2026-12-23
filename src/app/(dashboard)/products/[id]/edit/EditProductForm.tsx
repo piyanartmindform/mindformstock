@@ -33,11 +33,10 @@ export function EditProductForm({ product, categories }: { product: Product; cat
       default_warranty_months: Math.round(Number(fd.get("default_warranty_years")) * 12) || 0,
       cost_thb: fd.get("cost_thb") ? Number(fd.get("cost_thb")) : null,
       image_urls: imageUrls,
-      updated_at: new Date().toISOString(),
     };
 
     const supabase = createClient();
-    const { error } = await supabase.from("products_mf").update(payload).eq("id", product.id);
+    const { error } = await supabase.rpc("save_product", { p_id: product.id, p: payload });
 
     if (error) {
       setError(error.message);

@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { getProductCosts } from "@/lib/queries/products";
 
 export interface CostRow {
   id: string;
@@ -18,11 +19,14 @@ export interface CostGroup {
 
 export async function getCostReport() {
   const supabase = createClient();
-  const { data } = await supabase
-    .from("products_mf")
-    .select("id, name, model, unit, current_stock, cost_thb, categories_mf(name)")
-    .eq("is_active", true)
-    .order("name");
+  const [{ data }, costs] = await Promise.all([
+    supabase
+      .from("products_mf")
+      .select("id, name, model, unit, current_stock, categories_mf(name)")
+      .eq("is_active", true)
+      .order("name"),
+    getProductCosts(),
+  ]);
 
   const groups = new Map<string, CostGroup>();
   let totalValue = 0;
@@ -31,7 +35,7 @@ export async function getCostReport() {
 
   for (const p of (data ?? []) as any[]) {
     const stock = Number(p.current_stock) || 0;
-    const cost = p.cost_thb == null ? null : Number(p.cost_thb);
+    const cost = costs.get(p.id) ?? null;
     if (cost == null && stock <= 0) continue; // nothing to report
 
     const row: CostRow = {

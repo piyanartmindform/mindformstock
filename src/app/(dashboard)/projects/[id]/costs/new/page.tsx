@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUserRole } from "@/lib/auth";
+import { getProductCosts } from "@/lib/queries/products";
 import { COST_SOURCES, type CostSource, type Costing } from "@/lib/costing";
 import { PageHeading, linkText } from "../../../ui";
 import { CostForm, type CostProduct, type SupplierItem } from "../CostForm";
@@ -14,14 +15,15 @@ export default async function NewCostPage({ params, searchParams }: { params: { 
   const source: CostSource = COST_SOURCES.includes(searchParams.source as CostSource) ? (searchParams.source as CostSource) : "supplier";
 
   const supabase = createClient();
-  const [{ data: project }, costing, items, products] = await Promise.all([
+  const [{ data: project }, costing, items, products, productCosts] = await Promise.all([
     supabase.from("projects_mf").select("id, project_code, name").eq("id", params.id).maybeSingle(),
     supabase.rpc("get_project_costing", { p_project_id: params.id }),
     source === "supplier" ? supabase.rpc("get_cost_supplier_items", { p_project_id: params.id }) : null,
-    source === "stock" ? supabase.from("products_mf").select("id, name, model, unit, current_stock, cost_thb").eq("is_active", true).order("name") : null,
+    source === "stock" ? supabase.from("products_mf").select("id, name, model, unit, current_stock").eq("is_active", true).order("name") : null,
+    source === "stock" ? getProductCosts().catch(() => undefined) : null,
   ]);
   if (!project) notFound();
-  const failed = costing.error || items?.error || products?.error;
+  const failed = costing.error || items?.error || products?.error || productCosts === undefined;
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-5 px-3 pb-8 pt-5 sm:px-5 md:px-8 md:pt-7">
@@ -36,7 +38,7 @@ export default async function NewCostPage({ params, searchParams }: { params: { 
           source={source}
           costing={costing.data as Costing}
           supplierItems={(items?.data ?? []) as SupplierItem[]}
-          products={(products?.data ?? []) as CostProduct[]}
+          products={(products?.data ?? []).map((p): CostProduct => ({ ...p, cost_thb: productCosts?.get(p.id) ?? null }))}
           presetLine={searchParams.line}
         />
       )}

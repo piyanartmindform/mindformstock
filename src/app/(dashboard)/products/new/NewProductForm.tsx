@@ -32,13 +32,11 @@ export function NewProductForm({ categories }: { categories: Category[] }) {
       min_stock_level: Number(fd.get("min_stock_level")) || 0,
       default_warranty_months: Math.round(Number(fd.get("default_warranty_years")) * 12) || 0,
       cost_thb: fd.get("cost_thb") ? Number(fd.get("cost_thb")) : null,
-      current_stock: 0,
       image_urls: imageUrls,
-      is_active: true,
     };
 
     const supabase = createClient();
-    const { error } = await supabase.from("products_mf").insert(payload);
+    const { error } = await supabase.rpc("save_product", { p_id: null, p: payload });
 
     if (error) {
       setError(error.message);

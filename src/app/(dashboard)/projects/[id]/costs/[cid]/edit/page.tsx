@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUserRole } from "@/lib/auth";
+import { getProductCosts } from "@/lib/queries/products";
 import { COST_SOURCE_LABEL, type Costing } from "@/lib/costing";
 import { PageHeading, linkText } from "../../../../ui";
 import { CostForm, type CostProduct, type SupplierItem } from "../../CostForm";
@@ -18,9 +19,10 @@ export default async function EditCostPage({ params }: { params: { id: string; c
   const cost = costing.costs.find((c) => c.id === params.cid);
   if (!cost) notFound(); // unknown, removed, or another project's
 
-  const [items, products] = await Promise.all([
+  const [items, products, productCosts] = await Promise.all([
     cost.source_type === "supplier" ? supabase.rpc("get_cost_supplier_items", { p_project_id: params.id }) : null,
-    cost.product_id ? supabase.from("products_mf").select("id, name, model, unit, current_stock, cost_thb").eq("id", cost.product_id) : null,
+    cost.product_id ? supabase.from("products_mf").select("id, name, model, unit, current_stock").eq("id", cost.product_id) : null,
+    cost.product_id ? getProductCosts([cost.product_id]) : null,
   ]);
   if (items?.error || products?.error) throw new Error("โหลดข้อมูลไม่สำเร็จ");
 
@@ -34,7 +36,7 @@ export default async function EditCostPage({ params }: { params: { id: string; c
         source={cost.source_type}
         costing={costing}
         supplierItems={((items?.data ?? []) as SupplierItem[]).filter((i) => i.id === cost.supplier_quote_item_id)}
-        products={(products?.data ?? []) as CostProduct[]}
+        products={(products?.data ?? []).map((p): CostProduct => ({ ...p, cost_thb: productCosts?.get(p.id) ?? null }))}
         existing={cost}
       />
     </div>

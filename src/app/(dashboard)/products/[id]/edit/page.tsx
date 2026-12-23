@@ -1,16 +1,18 @@
 import { createClient } from "@/lib/supabase/server";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUserRole } from "@/lib/auth";
+import { PRODUCT_COLUMNS, getProductCosts } from "@/lib/queries/products";
 import { EditProductForm } from "./EditProductForm";
 
 async function getData(id: string) {
   const supabase = createClient();
-  const [productRes, categoriesRes] = await Promise.all([
-    supabase.from("products_mf").select("*").eq("id", id).single(),
+  const [productRes, categoriesRes, costs] = await Promise.all([
+    supabase.from("products_mf").select(PRODUCT_COLUMNS).eq("id", id).single(),
     supabase.from("categories_mf").select("*").order("sort_order"),
+    getProductCosts([id]),
   ]);
   if (productRes.error) return null;
-  return { product: productRes.data, categories: categoriesRes.data ?? [] };
+  return { product: { ...productRes.data, cost_thb: costs.get(id) ?? null }, categories: categoriesRes.data ?? [] };
 }
 
 export default async function EditProductPage({ params }: { params: { id: string } }) {
