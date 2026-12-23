@@ -277,7 +277,13 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- 4) Existing client functions, extended
 -- ---------------------------------------------------------------------------
-create or replace function save_project_costs(p_project_id uuid, p_costs jsonb, p_method text, p_shares jsonb, p_request_id uuid) returns jsonb
+-- p_cost_revision: the state of the project's costs on the admin's screen; add, edit and remove are refused when it is
+-- outdated. Optional, so the Phase 3A-1 app keeps working (it sends none). The signatures change, hence the drops.
+drop function if exists save_project_costs(uuid, jsonb, text, jsonb, uuid);
+drop function if exists update_project_cost(uuid, int, jsonb, text, jsonb);
+drop function if exists remove_project_cost(uuid, text);
+
+create or replace function save_project_costs(p_project_id uuid, p_costs jsonb, p_method text, p_shares jsonb, p_request_id uuid, p_cost_revision bigint default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   v_ids uuid[];
@@ -298,6 +304,10 @@ begin
   if v_ids is not null then
     return jsonb_build_object('ids', to_jsonb(v_ids), 'repeated', true);
   end if;
+  -- after the repeated-request answer: a retry of a save that did go through is not a stale screen
+  if p_cost_revision <> mf_cost_revision(p_project_id) then
+    raise exception 'ต้นทุนของโปรเจกต์นี้เปลี่ยนไประหว่างที่เปิดหน้าอยู่ กรุณาโหลดหน้าใหม่แล้วตรวจอีกครั้ง' using errcode = 'P0001';
+  end if;
   if p_costs is null or jsonb_typeof(p_costs) <> 'array' or jsonb_array_length(p_costs) not between 1 and 200 then
     raise exception 'ต้องเลือกต้นทุนอย่างน้อย 1 รายการ (ไม่เกิน 200)' using errcode = 'P0001';
   end if;
@@ -305,6 +315,9 @@ begin
     v_id := mf_put_project_cost(p_project_id, null, r.e, p_request_id, r.ord::int);
     perform mf_put_cost_shares(p_project_id, v_id, p_method, p_shares);
     if nullif(r.e->>'compare_set_id', '') is not null then -- an option of a price comparison
+      if p_cost_revision is null then
+        raise exception 'หน้านี้เป็นรุ่นเก่า กรุณาโหลดหน้าใหม่ก่อนเพิ่มราคาในชุดเทียบ' using errcode = 'P0001';
+      end if;
       select id into v_set from project_cost_sets_mf where id = (r.e->>'compare_set_id')::uuid and project_id = p_project_id and closed_at is null;
       if v_set is null then
         raise exception 'ไม่พบชุดเทียบราคานี้ หรือถูกปิดไปแล้ว กรุณาโหลดหน้าใหม่' using errcode = 'P0001';
@@ -320,7 +333,39 @@ begin
   return jsonb_build_object('ids', to_jsonb(v_ids), 'repeated', false);
 end $$;
 
-create or replace function remove_project_cost(p_id uuid, p_reason text) returns jsonb
+create or replace function update_project_cost(p_id uuid, p_version int, p_cost jsonb, p_method text, p_shares jsonb, p_cost_revision bigint default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  c project_costs_mf%rowtype;
+  v_before jsonb;
+begin
+  perform mf_require_quotation_admin();
+  select * into c from project_costs_mf where id = p_id;
+  if c.id is null then
+    raise exception 'ไม่พบต้นทุนนี้' using errcode = 'P0001';
+  end if;
+  perform 1 from projects_mf where id = c.project_id for no key update;
+  select * into c from project_costs_mf where id = p_id; -- read again after the lock
+  if c.removed_at is not null then
+    raise exception 'ต้นทุนนี้ถูกนำออกแล้ว' using errcode = 'P0001';
+  end if;
+  if c.version is distinct from p_version then
+    raise exception 'ต้นทุนนี้ถูกแก้ไขไปแล้วระหว่างที่เปิดหน้าอยู่ กรุณาโหลดหน้าใหม่ก่อนแก้' using errcode = 'P0001';
+  end if;
+  if p_cost_revision <> mf_cost_revision(c.project_id) then
+    raise exception 'ต้นทุนของโปรเจกต์นี้เปลี่ยนไประหว่างที่เปิดหน้าอยู่ กรุณาโหลดหน้าใหม่แล้วตรวจอีกครั้ง' using errcode = 'P0001';
+  end if;
+  v_before := mf_project_cost_snapshot(p_id);
+  perform mf_cost_touched(c.project_id, p_id); -- where it was
+  perform mf_put_project_cost(c.project_id, p_id, p_cost, null, null);
+  perform mf_put_cost_shares(c.project_id, p_id, p_method, p_shares);
+  perform mf_cost_touched(c.project_id, p_id); -- where it is now
+  insert into project_cost_events_mf (project_id, cost_id, action, actor, detail)
+  values (c.project_id, p_id, 'edited', auth.uid(), jsonb_build_object('before', v_before, 'after', mf_project_cost_snapshot(p_id)));
+  return jsonb_build_object('id', p_id, 'version', c.version + 1);
+end $$;
+
+create or replace function remove_project_cost(p_id uuid, p_reason text, p_cost_revision bigint default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare c project_costs_mf%rowtype;
 begin
@@ -334,6 +379,14 @@ begin
   end if;
   perform 1 from projects_mf where id = c.project_id for no key update;
   select * into c from project_costs_mf where id = p_id; -- read again after the lock
+  if c.removed_at is null and p_cost_revision <> mf_cost_revision(c.project_id) then
+    raise exception 'ต้นทุนของโปรเจกต์นี้เปลี่ยนไประหว่างที่เปิดหน้าอยู่ กรุณาโหลดหน้าใหม่แล้วตรวจอีกครั้ง' using errcode = 'P0001';
+  end if;
+  -- a screen from before Phase 3A-2 can't know that this cost is in a comparison or already has a newer supplier price
+  if p_cost_revision is null and (c.compare_set_id is not null
+     or exists (select 1 from project_cost_events_mf where cost_id = p_id and detail ? 'replaced_by_quote')) then
+    raise exception 'หน้านี้เป็นรุ่นเก่า กรุณาโหลดหน้าใหม่แล้วตรวจต้นทุนนี้อีกครั้ง' using errcode = 'P0001';
+  end if;
   update project_costs_mf set removed_at = now(), removed_by = auth.uid(), removed_reason = btrim(p_reason),
                               version = version + 1, updated_by = auth.uid(), updated_at = now()
    where id = p_id and removed_at is null;
@@ -963,7 +1016,8 @@ begin
   foreach f in array array['mf_counted_costs(uuid)', 'mf_cost_matters(uuid)', 'mf_cost_option(text)', 'mf_cost_changed(uuid, uuid)', 'mf_cost_set_settle(uuid)'] loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
   end loop;
-  foreach f in array array['save_cost_set(uuid, uuid, bigint, text, jsonb, int)', 'choose_cost_option(uuid, bigint, int)', 'get_supplier_quote_net(uuid)',
+  foreach f in array array['save_project_costs(uuid, jsonb, text, jsonb, uuid, bigint)', 'update_project_cost(uuid, int, jsonb, text, jsonb, bigint)', 'remove_project_cost(uuid, text, bigint)',
+      'save_cost_set(uuid, uuid, bigint, text, jsonb, int)', 'choose_cost_option(uuid, bigint, int)', 'get_supplier_quote_net(uuid)',
       'replace_supplier_quote(uuid, bigint, jsonb, text, text)', 'get_revision_impact(uuid)'] loop
     execute format('revoke all on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);

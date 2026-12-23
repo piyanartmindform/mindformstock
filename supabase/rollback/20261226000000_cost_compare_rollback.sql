@@ -17,6 +17,9 @@ begin
 end $$;
 
 drop function if exists get_revision_impact(uuid);
+drop function if exists save_project_costs(uuid, jsonb, text, jsonb, uuid, bigint);
+drop function if exists update_project_cost(uuid, int, jsonb, text, jsonb, bigint);
+drop function if exists remove_project_cost(uuid, text, bigint);
 drop function if exists replace_supplier_quote(uuid, bigint, jsonb, text, text);
 drop function if exists get_supplier_quote_net(uuid);
 drop function if exists choose_cost_option(uuid, bigint, int);
@@ -210,6 +213,35 @@ begin
   return jsonb_build_object('ids', to_jsonb(v_ids), 'repeated', false);
 end $$;
 
+create or replace function update_project_cost(p_id uuid, p_version int, p_cost jsonb, p_method text, p_shares jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  c project_costs_mf%rowtype;
+  v_before jsonb;
+begin
+  perform mf_require_quotation_admin();
+  select * into c from project_costs_mf where id = p_id;
+  if c.id is null then
+    raise exception 'ไม่พบต้นทุนนี้' using errcode = 'P0001';
+  end if;
+  perform 1 from projects_mf where id = c.project_id for no key update;
+  select * into c from project_costs_mf where id = p_id; -- read again after the lock
+  if c.removed_at is not null then
+    raise exception 'ต้นทุนนี้ถูกนำออกแล้ว' using errcode = 'P0001';
+  end if;
+  if c.version is distinct from p_version then
+    raise exception 'ต้นทุนนี้ถูกแก้ไขไปแล้วระหว่างที่เปิดหน้าอยู่ กรุณาโหลดหน้าใหม่ก่อนแก้' using errcode = 'P0001';
+  end if;
+  v_before := mf_project_cost_snapshot(p_id);
+  perform mf_cost_touched(c.project_id, p_id); -- where it was
+  perform mf_put_project_cost(c.project_id, p_id, p_cost, null, null);
+  perform mf_put_cost_shares(c.project_id, p_id, p_method, p_shares);
+  perform mf_cost_touched(c.project_id, p_id); -- where it is now
+  insert into project_cost_events_mf (project_id, cost_id, action, actor, detail)
+  values (c.project_id, p_id, 'edited', auth.uid(), jsonb_build_object('before', v_before, 'after', mf_project_cost_snapshot(p_id)));
+  return jsonb_build_object('id', p_id, 'version', c.version + 1);
+end $$;
+
 create or replace function remove_project_cost(p_id uuid, p_reason text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare c project_costs_mf%rowtype;
@@ -234,6 +266,12 @@ begin
   values (c.project_id, p_id, 'removed', auth.uid(), jsonb_build_object('reason', btrim(p_reason), 'amount_thb', c.amount_thb));
   return jsonb_build_object('id', p_id);
 end $$;
+revoke all on function save_project_costs(uuid, jsonb, text, jsonb, uuid) from public, anon;
+grant execute on function save_project_costs(uuid, jsonb, text, jsonb, uuid) to authenticated;
+revoke all on function update_project_cost(uuid, int, jsonb, text, jsonb) from public, anon;
+grant execute on function update_project_cost(uuid, int, jsonb, text, jsonb) to authenticated;
+revoke all on function remove_project_cost(uuid, text) from public, anon;
+grant execute on function remove_project_cost(uuid, text) to authenticated;
 
 create or replace function set_cost_line_check(p_project_id uuid, p_line_id uuid, p_quotation_id uuid, p_cost_revision bigint, p_complete boolean, p_reason text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$

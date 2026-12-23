@@ -27,6 +27,7 @@ const STAFF = "00000000-0000-0000-0000-00000000000b";
 const OUTSIDER = "00000000-0000-0000-0000-00000000000c";
 const CUST_A = "11111111-0000-0000-0000-000000000001";
 
+let migrated = false;
 const results = [];
 const record = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail: typeof detail === "string" ? detail : JSON.stringify(detail) });
 const q = async (db, sql, params) => (await db.query(sql, params)).rows;
@@ -50,7 +51,9 @@ for (const m of PREVIOUS) await db.exec(m);
 
 const rpc = async (fn, ...a) => (await q(db, `select ${fn}(${a.map((x, i) => `$${i + 1}${x !== null && typeof x === "object" ? "::jsonb" : ""}`).join(", ")}) r`, a.map((x) => (x !== null && typeof x === "object" ? j(x) : x))))[0].r;
 const costing = (p) => rpc("get_project_costing", p);
-const add = (p, costs, method, lines, req = crypto.randomUUID()) => rpc("save_project_costs", p, costs, method, lines.map((l) => ({ line_id: l.line_id })), req).then((r) => r.ids);
+// as the app sends it: with the revision of its screen. PREVIOUS app: none (rev = null leaves the argument out)
+const add = async (p, costs, method, lines, rev, req = crypto.randomUUID()) => rpc("save_project_costs", p, costs, method, lines.map((l) => ({ line_id: l.line_id })), req, ...(rev === null || !migrated ? [] : [rev ?? (await costing(p)).cost_revision])).then((r) => r.ids);
+const removeCost = async (p, id, rev) => rpc("remove_project_cost", id, "ทดสอบ", ...(rev === null ? [] : [rev ?? (await costing(p)).cost_revision]));
 const check = async (p, l, why = null) => rpc("set_cost_line_check", p, l.line_id, l.quotation_id, (await costing(p)).cost_revision, true, why);
 const confirmAll = async (p) => {
   const c = await costing(p);
@@ -100,6 +103,7 @@ const strip = ({ sets, ...c }) => j({ ...c, costs: c.costs.map(({ counted, suppl
 const before = await costing(P.id);
 await as(db, "postgres");
 await db.exec(MIGRATION);
+migrated = true;
 await as(db, ADMIN);
 let c = await costing(P.id);
 record("M1 costs, shares, profit and completeness made by 3A-1 are identical after the migration", strip(before) === strip(c) && c.is_complete && c.sets.length === 0 && invariant(c));
@@ -134,9 +138,9 @@ await confirmAll(P.id);
 await rpc("update_project_cost", w2, 1, { quantity: "3", import_cost: "na", confirmed: true }, "value", [{ line_id: B.line_id }]);
 c = await costing(P.id);
 record("S12 editing an option that isn't chosen changes nothing confirmed; it stays in the set", c.is_complete && c.costs.find((x) => x.id === w2).option_no === 1 && invariant(c));
-await rpc("remove_project_cost", alt[1], "ทดสอบ");
+await removeCost(P.id, alt[1]);
 record("S13 removing PART of the chosen option asks for the line again", states(await costing(P.id)) === "complete stale complete");
-await rpc("remove_project_cost", alt[0], "ทดสอบ");
+await removeCost(P.id, alt[0]);
 c = await costing(P.id);
 record("S14 the chosen option ran empty: the choice is open again and flagged, never a silent zero cost", c.sets[0].chosen_option === null && c.lines[1].undecided && !c.is_complete && c.warnings[0].code === "undecided" && c.warnings[0].set_id === S && invariant(c), c.warnings);
 await expectError("S15 a line whose price isn't chosen can't be confirmed", () => check(P.id, c.lines[1], "x"), /ยังไม่ได้เลือก/);
@@ -153,8 +157,8 @@ await choose(P.id, S2, 2);
 await confirmAll(P.id);
 c = await costing(P.id);
 record("S19 after choosing and confirming: 600 counted, complete", near(c.central_cost, 600) && c.is_complete);
-await rpc("remove_project_cost", two[0], "ทดสอบ");
-await rpc("remove_project_cost", two[1], "ทดสอบ");
+await removeCost(P.id, two[0]);
+await removeCost(P.id, two[1]);
 record("S20 a set with no costs left is closed", (await costing(P.id)).sets.length === 0);
 await expectError("S21 and can't be used any more", () => choose(P.id, S2, 2), /ไม่มีต้นทุน/);
 const P2 = await project("N", LINES);
@@ -240,6 +244,50 @@ record("R28 a new price for the option not chosen: shown there, total and confir
 const draftOnly = await supplier(P2.id, { name: "Rival", status: "draft", supersedes: alt3.id }, [{ description: "top", quantity: "2", unit_price: "1" }]);
 await rpc("void_supplier_quote", draftOnly.id, "นำเข้าผิดไฟล์");
 record("R29 cancelling the draft leaves the current price in use", (await status(alt3.id)) === "recorded" && near((await costing(P2.id)).costs.find((x) => x.id === rival).amount_thb, 5000));
+
+// --------------------------------------------------------------------------- outdated screens (Codex review of PR 12)
+{
+  const P3 = await project("O", LINES);
+  const [L1, L2] = (await costing(P3.id)).lines;
+  const [a, b] = await add(P3.id, [labour("เจ้า A", 1000), labour("เจ้า B", 900)], "value", [L1]);
+  const set = await saveSet(P3.id, null, "ติดตั้ง", [[a, 1], [b, 2]], 1);
+  let seen = (await costing(P3.id)).cost_revision; // screen 1: option 2 isn't counted
+  await choose(P3.id, set, 2); // screen 2
+  const now = await costing(P3.id);
+  const extra = labour("เพิ่มในทาง 2", 50, { compare_set_id: set, option_no: "2" });
+  await expectError("O1 (finding 1) adding to option 2 from a screen where option 1 was in use is refused", () => add(P3.id, [extra], "value", [L1], seen), /เปลี่ยนไประหว่าง/);
+  await expectError("O2 and so is a plain cost", () => add(P3.id, [labour("x", 1)], "value", [L1], seen), /เปลี่ยนไประหว่าง/);
+  await expectError("O3 editing", () => rpc("update_project_cost", a, now.costs.find((x) => x.id === a).version, { description: "x", quantity: "1", unit_cost: "1", price_vat: "none" }, "value", [{ line_id: L1.line_id }], seen), /เปลี่ยนไประหว่าง/);
+  await expectError("O4 removing", () => removeCost(P3.id, a, seen), /เปลี่ยนไประหว่าง/);
+  await expectError("O5 the previous app (no revision) can't add into a comparison", () => add(P3.id, [extra], "value", [L1], null), /รุ่นเก่า/);
+  await expectError("O6 or remove a cost that is in one", () => removeCost(P3.id, a, null), /รุ่นเก่า/);
+  record("O7 every refused attempt changed nothing", j(now) === j(await costing(P3.id)));
+  const req = crypto.randomUUID();
+  seen = now.cost_revision;
+  const first = await add(P3.id, [extra], "value", [L1], seen, req);
+  const again = await add(P3.id, [extra], "value", [L1], seen, req);
+  c = await costing(P3.id);
+  record("O8 from a current screen it is saved; the same request sent twice still answers with the first save", first[0] === again[0] && c.costs.length === 3 && near(c.total_cost, 950));
+
+  const oldQ = await supplier(P3.id, { name: "Sup O" }, [{ description: "ตู้", quantity: "1", unit_price: "5000" }]);
+  const [k] = await add(P3.id, [sup(oldQ.items[0])], "value", [L2]);
+  seen = (await costing(P3.id)).cost_revision; // screen 1 shows 5,000
+  const newQ = await supplier(P3.id, { name: "Sup O", status: "draft", supersedes: oldQ.id }, [{ description: "ตู้", quantity: "1", unit_price: "6000" }]);
+  await replace(P3.id, newQ.id, [pair(k, newQ.items[0])]); // screen 2
+  const moved = await costing(P3.id);
+  await expectError("O9 (finding 2) removing a cost from a screen that still shows the replaced price is refused", () => removeCost(P3.id, k, seen), /เปลี่ยนไประหว่าง/);
+  await expectError("O10 also from the previous app, which sends no revision", () => removeCost(P3.id, k, null), /รุ่นเก่า/);
+  record("O11 the cost and its new price are still there", j(moved) === j(await costing(P3.id)) && near(moved.costs.find((x) => x.id === k).amount_thb, 6000));
+  await removeCost(P3.id, k);
+  await expectError("O12 from a current screen it is removed, once", () => removeCost(P3.id, k), /นำออกแล้ว/);
+
+  const [plain] = await add(P3.id, [labour("ทั่วไป", 10)], "value", [L2], null);
+  const pv = (await costing(P3.id)).costs.find((x) => x.id === plain).version;
+  await rpc("update_project_cost", plain, pv, { description: "ทั่วไป", quantity: "2", unit_cost: "10", price_vat: "none" }, "value", [{ line_id: L2.line_id }]);
+  const ok = near((await costing(P3.id)).costs.find((x) => x.id === plain).amount_thb, 20);
+  await removeCost(P3.id, plain, null);
+  record("O13 the previous app still adds, edits and removes ordinary costs", ok && !(await costing(P3.id)).costs.some((x) => x.id === plain));
+}
 
 // --------------------------------------------------------------------------- effect of a sales revision
 record("I1 nothing to compare for a first quotation", (await rpc("get_revision_impact", P.quote)) === null);

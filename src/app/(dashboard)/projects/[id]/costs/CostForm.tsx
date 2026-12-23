@@ -134,7 +134,7 @@ export function CostForm({
   const newTotal = total === null ? null : counts ? costing.total_cost - (existing?.amount_thb ?? 0) + Number(total) / 100 : costing.total_cost;
 
   // the confirmation belongs to exactly what is on screen: any change asks for it again
-  const basis = JSON.stringify([picked, fx, productId, quantity, unitCost, priceVat, vatRate, importCost, central, lines, method]);
+  const basis = JSON.stringify([costing.cost_revision, picked, fx, productId, quantity, unitCost, priceVat, vatRate, importCost, central, lines, method]);
   const isConfirmed = confirmed === basis;
 
   function toggleItem(i: SupplierItem) {
@@ -208,11 +208,14 @@ export function CostForm({
     const p_method = central ? "central" : method;
     const supabase = createClient();
     const { error: e2 } = existing
-      ? await supabase.rpc("update_project_cost", { p_id: existing.id, p_version: existing.version, p_cost: costs[0], p_method, p_shares: shares })
-      : await supabase.rpc("save_project_costs", { p_project_id: projectId, p_costs: costs, p_method, p_shares: shares, p_request_id: requestId });
+      ? await supabase.rpc("update_project_cost", { p_id: existing.id, p_version: existing.version, p_cost: costs[0], p_method, p_shares: shares, p_cost_revision: costing.cost_revision })
+      : await supabase.rpc("save_project_costs", { p_project_id: projectId, p_costs: costs, p_method, p_shares: shares, p_request_id: requestId, p_cost_revision: costing.cost_revision });
     if (e2) {
       setSaving(false);
-      setError(friendlyDbError(e2));
+      // someone changed the project's costs meanwhile: load them under what was typed, and have it checked again
+      const outdated = !!e2.message?.startsWith("ต้นทุนของโปรเจกต์นี้เปลี่ยนไป");
+      setError(outdated ? "ต้นทุนของโปรเจกต์นี้เปลี่ยนไประหว่างที่เปิดหน้าอยู่ ยังไม่ได้บันทึก — โหลดยอดล่าสุดให้แล้ว ตรวจอีกครั้งก่อนกดบันทึก" : friendlyDbError(e2));
+      if (outdated) router.refresh();
       return;
     }
     router.push(compare ? back : `${back}&costSaved=1`);

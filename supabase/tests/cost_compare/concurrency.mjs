@@ -92,8 +92,24 @@ try {
   const choose = (c, o) => one(c, "select choose_cost_option($1, $2, $3)", [sets[0].id, v, o]);
   r = await race("X6 two admins choose different options", () => choose(A, 1), () => choose(B, 2));
   record("X6 second refused, first choice kept", !r.ok && /เปลี่ยนไประหว่าง/.test(r.msg) && (await one(sup, "select chosen_option o from project_cost_sets_mf where id = $1", [sets[0].id])).o === 1, r.msg);
-  r = await race("X7 choose an option while its cost is being removed", () => one(A, "select remove_project_cost($1, 'x')", [k2]), () => choose(B, 2));
+  v = await rev();
+  r = await race("X7 choose an option while its cost is being removed", () => one(A, "select remove_project_cost($1, 'x', $2)", [k2, v]), () => choose(B, 2));
   record("X7 refused", !r.ok && /เปลี่ยนไประหว่าง/.test(r.msg), r.msg);
+
+  const k3 = await save(A, (await quote()).items[0]);
+  const withRev = (c, r, extra = {}) => one(c, "select save_project_costs($1, $2::jsonb, 'central', '[]'::jsonb, gen_random_uuid(), $3)", [project, JSON.stringify([{ source_type: "labour", description: "x", quantity: "1", unit_cost: "1", price_vat: "none", ...extra }]), r]);
+  // k2 may be gone (X7): give the comparison a second option again
+  v = await rev();
+  await one(A, "select save_cost_set($1, $2, $3, 'ชุด', $4::jsonb, 1)", [project, sets[0].id, v, JSON.stringify([{ cost_id: k1, option_no: 1 }, { cost_id: k3, option_no: 2 }])]);
+  v = await rev();
+  r = await race("X8 add to an option while the choice is being changed", () => choose(A, 2), () => withRev(B, v, { compare_set_id: sets[0].id, option_no: "2" }));
+  record("X8 refused", !r.ok && /เปลี่ยนไประหว่าง/.test(r.msg), r.msg);
+  const q6 = await quote();
+  const k6 = await save(A, q6.items[0]);
+  const d6 = await quote(q6.id, 150);
+  v = await rev();
+  r = await race("X9 remove a cost while its supplier price is being replaced", () => replace(A, d6.id, v, [{ cost_id: k6, item_id: d6.items[0], quantity: "1" }]), () => one(B, "select remove_project_cost($1, 'x', $2)", [k6, v]));
+  record("X9 refused, the cost has the new price", !r.ok && /เปลี่ยนไประหว่าง/.test(r.msg) && Number((await one(sup, "select unit_cost u from project_costs_mf where id = $1 and removed_at is null", [k6]))?.u) === 150, r.msg);
 } finally {
   await sup.query("delete from project_cost_events_mf where project_id = $1", [project]);
   await sup.query("delete from project_costs_mf where project_id = $1", [project]);

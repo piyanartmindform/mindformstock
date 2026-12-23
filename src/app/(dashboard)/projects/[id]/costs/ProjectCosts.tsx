@@ -299,7 +299,7 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
                       </button>
                     </div>
                     {asking?.kind === "remove" && asking.id === x.id &&
-                      reasonForm("เหตุผลที่นำต้นทุนนี้ออก * (ประวัติยังเก็บไว้)", "นำออก", () => run("remove_project_cost", { p_id: x.id, p_reason: reason.trim() }))}
+                      reasonForm("เหตุผลที่นำต้นทุนนี้ออก * (ประวัติยังเก็บไว้)", "นำออก", () => run("remove_project_cost", { p_id: x.id, p_reason: reason.trim(), p_cost_revision: c.cost_revision }))}
                   </li>
                 ))}
               </ul>

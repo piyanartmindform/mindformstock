@@ -180,6 +180,70 @@ test("admin: a supplier's new price replaces the old one, costs move after check
   await shot(page, "list");
 });
 
+test("admin: an outdated screen can't add, edit or remove costs (Codex review)", async ({ page }) => {
+  test.setTimeout(150_000);
+  const s = setup();
+  useOldPrice(s);
+  const rev = `mf_cost_revision('${s.pid}')`;
+  const active = () => localRead(`select count(*) || '/' || coalesce(sum(amount_thb), 0) from project_costs_mf where project_id = '${s.pid}' and removed_at is null`);
+  localChange(`${asAdmin}
+    select save_project_costs('${s.pid}', '[{"source_type":"labour","description":"งานประกอบ","quantity":"1","unit_cost":"700","price_vat":"none"}]', 'central', '[]', gen_random_uuid());
+    select save_cost_set('${s.pid}', null, ${rev}, 'ตู้ชุด A', (select jsonb_agg(jsonb_build_object('cost_id', id, 'option_no', case when source_type = 'labour' then 2 else 1 end)) from project_costs_mf where project_id = '${s.pid}'), 1)`);
+  const set = localRead(`select id from project_cost_sets_mf where project_id = '${s.pid}'`);
+  await login(page, ADMIN);
+
+  // 1. the form says "not counted"; meanwhile someone chooses that option
+  await page.goto(`/projects/${s.pid}/costs/new?source=supplier&set=${set}&option=2`);
+  await page.getByRole("checkbox", { name: /ตู้ทั้งชุด/ }).check();
+  await page.getByTestId("line-option").filter({ hasText: "ชุดตู้ A" }).getByRole("checkbox").check();
+  await page.getByLabel(/^ค่านำเข้า/).selectOption("na");
+  await page.getByLabel(/ตรวจแล้วว่ารายการ Supplier/).check();
+  await expect(page.getByTestId("not-counted")).toBeVisible();
+  const before = active();
+  localChange(`${asAdmin} select choose_cost_option('${set}', ${rev}, 2)`);
+  await page.getByRole("button", { name: /^บันทึกต้นทุน/ }).click();
+  await alert(page, "ยังไม่ได้บันทึก — โหลดยอดล่าสุดให้แล้ว");
+  expect(active()).toBe(before);
+  await expect(page.getByTestId("not-counted")).toHaveCount(0); // now it says it will count
+  await expect(page.getByRole("checkbox", { name: /ตู้ทั้งชุด/ })).toBeChecked(); // what was entered is kept
+  await expect(page.getByLabel(/ตรวจแล้วว่ารายการ Supplier/)).not.toBeChecked(); // but must be checked again
+  await shot(page, "outdated");
+  await page.getByLabel(/ตรวจแล้วว่ารายการ Supplier/).check();
+  await page.getByRole("button", { name: /^บันทึกต้นทุน/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/costs/compare/${set}$`));
+  expect(active()).toBe("4/62700.00"); // 32,000 + 700 + 30,000
+
+  // 2. the list shows the old price; meanwhile the supplier's new price takes over
+  await page.goto(`/projects/${s.pid}?tab=cost`);
+  await page.getByRole("button", { name: "ตามต้นทุน" }).click();
+  await page.getByRole("button", { name: "นำออก ตู้ทั้งชุด" }).click();
+  const draft = uid();
+  localChange(`${asAdmin}
+    insert into supplier_quotes_mf (id, project_id, supplier_name, doc_no, vat_mode, vat_rate, status, supersedes_id) values ('${draft}', '${s.pid}', 'ซัพพลายเออร์ ข', 'RV-10', 'none', 0, 'draft', '${s.rival}');
+    select mf_supplier_quote_put_items('${draft}', '[{"description":"ตู้ทั้งชุด","unit":"ชุด","quantity":"1","unit_price":"25000"}]');
+    select mf_supplier_quote_recalc('${draft}');
+    select replace_supplier_quote('${draft}', ${rev}, (select jsonb_agg(jsonb_build_object('cost_id', c.id, 'item_id', i.id, 'quantity', '1')) from project_costs_mf c, supplier_quote_items_mf i where c.project_id = '${s.pid}' and c.description = 'ตู้ทั้งชุด' and i.supplier_quote_id = '${draft}'))`);
+  const row = page.getByTestId("cost-row").filter({ hasText: "ตู้ทั้งชุด" });
+  await row.getByLabel(/เหตุผลที่นำต้นทุนนี้ออก/).fill("แพงไป");
+  await row.getByRole("button", { name: "นำออก", exact: true }).click();
+  await alert(page, "เปลี่ยนไประหว่างที่เปิดหน้าอยู่");
+  expect(active()).toBe("4/57700.00"); // still there, with the new price
+
+  // 3. editing one cost while another one changes
+  await page.goto(`/projects/${s.pid}?tab=cost`);
+  await page.getByRole("button", { name: "ตามต้นทุน" }).click();
+  await page.getByRole("link", { name: "แก้ไข งานประกอบ" }).click();
+  await page.getByLabel("ต้นทุนต่อหน่วย (บาท) *").fill("800");
+  localChange(`${asAdmin} select choose_cost_option('${set}', ${rev}, 1)`);
+  await page.getByRole("button", { name: /^บันทึก/ }).click();
+  await alert(page, "ยังไม่ได้บันทึก — โหลดยอดล่าสุดให้แล้ว");
+  expect(active()).toBe("4/57700.00");
+  await expect(page.getByLabel("ต้นทุนต่อหน่วย (บาท) *")).toHaveValue("800");
+  await page.getByRole("button", { name: /^บันทึก/ }).click();
+  await expect(page).toHaveURL(/costSaved=1/);
+  expect(active()).toBe("4/57800.00");
+});
+
 test("admin: a sales revision shows its effect before and after it is confirmed", async ({ page }) => {
   test.setTimeout(120_000);
   const s = setup();
