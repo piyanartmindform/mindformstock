@@ -323,6 +323,7 @@ function DocItem({
                 {sq.doc_no ? ` · ${sq.doc_no}` : ""}
               </Link>
               {sq.status === "void" && <span className="text-muted"> (ยกเลิก)</span>}
+              {sq.status === "superseded" && <span className="text-muted"> (ถูกแทนที่แล้ว)</span>}
             </p>
           ))}
           {doc.note && <p className="mt-1 text-sm text-ink">{doc.note}</p>}

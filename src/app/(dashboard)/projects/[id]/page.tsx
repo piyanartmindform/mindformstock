@@ -144,7 +144,7 @@ export default async function ProjectDetailPage({
     deliveries: deliveries.length,
     sales: outsCount,
     quotes: series.length,
-    supplier: supplierQuotes.filter((x) => x.status !== "void").length,
+    supplier: supplierQuotes.filter((x) => x.status !== "void" && x.status !== "superseded").length,
     cost: null,
     documents: docs.filter((d) => !d.archived_at).length,
   };
@@ -516,7 +516,7 @@ export default async function ProjectDetailPage({
                         <StatusPill tone={SUPPLIER_QUOTE_STATUS_TONE[sq.status as SupplierQuoteStatus]}>
                           {SUPPLIER_QUOTE_STATUS_LABEL[sq.status as SupplierQuoteStatus]}
                         </StatusPill>
-                        <span className={`text-right tabular-nums ${sq.status === "void" ? "text-muted line-through" : "font-semibold text-ink"}`}>
+                        <span className={`text-right tabular-nums ${sq.status === "void" || sq.status === "superseded" ? "text-muted line-through" : "font-semibold text-ink"}`}>
                           {formatMoney(sq.total, sq.currency)}
                         </span>
                       </div>

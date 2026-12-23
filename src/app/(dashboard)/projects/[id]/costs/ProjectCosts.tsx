@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { friendlyDbError } from "@/lib/projects";
 import { formatBaht, formatQty } from "@/lib/quotations";
 import { formatMoney } from "@/lib/supplierQuotes";
-import { COST_SOURCE_LABEL, LINE_STATUS, lineName, type Costing, type CostWarning, type ProjectCost, type SalesLine } from "@/lib/costing";
+import { COST_SOURCE_LABEL, LINE_STATUS, compareOptions, lineName, type Costing, type CostWarning, type ProjectCost, type SalesLine } from "@/lib/costing";
 import { EmptyState, Panel, StatCard, StatusPill, btnPrimary, btnSecondary, linkText } from "../../ui";
 
 const LINE_COLS = "md:grid-cols-[minmax(0,2.2fr)_120px_120px_120px_minmax(150px,1fr)]";
@@ -27,6 +27,8 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
   const base = `/projects/${projectId}/costs`;
   const lineOf = new Map(c.lines.map((l) => [l.line_id, l]));
   const costOf = new Map(c.costs.map((x) => [x.id, x]));
+  // no cost counted yet: showing the whole value as "profit" would mislead (unless every line was confirmed as having none)
+  const noCost = !c.is_complete && !c.costs.some((x) => x.counted);
   const manySets = new Set(c.lines.map((l) => l.series_id)).size > 1;
 
   async function run(fn: string, args: Record<string, unknown>) {
@@ -77,15 +79,15 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
       )}
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-3" data-testid="cost-cards">
         <StatCard label="มูลค่างาน" value={c.revenue === null ? "—" : formatBaht(c.revenue)} detail="ก่อน VAT หลังส่วนลด" accent />
-        <StatCard label="ต้นทุนประมาณการ" value={formatBaht(c.total_cost)} detail={`${c.costs.length} รายการ · ก่อน VAT`} />
+        <StatCard label="ต้นทุนประมาณการ" value={formatBaht(c.total_cost)} detail={`${c.costs.filter((x) => x.counted).length} รายการ · ก่อน VAT`} />
         <StatCard
           label="กำไรประมาณการ"
-          value={c.profit === null ? "—" : formatBaht(c.profit)}
-          detail={c.profit === null ? "รอใบเสนอราคาที่ยืนยัน" : `${c.profit_pct === null ? "" : `${c.profit_pct}% ของมูลค่างาน · `}${c.is_complete ? "ต้นทุนครบแล้ว" : "ยังไม่ครบ"}`}
+          value={c.profit === null || noCost ? "—" : formatBaht(c.profit)}
+          detail={c.profit === null ? "รอใบเสนอราคาที่ยืนยัน" : noCost ? (c.costs.length > 0 ? "แสดงเมื่อเลือกราคาแล้ว" : "แสดงเมื่อมีต้นทุนรายการแรก") : `${c.profit_pct === null ? "" : `${c.profit_pct}% ของมูลค่างาน · `}${c.is_complete ? "ต้นทุนครบแล้ว" : "ยังไม่ครบ"}`}
         />
         <StatCard label="ต้นทุนครบแล้ว" value={`${c.complete_count}/${c.line_count} รายการ`} detail={c.is_complete ? "พร้อมใช้ตัดสินใจ" : "นับเฉพาะรายการที่ยืนยันแล้ว"} />
       </div>
-      {!c.is_complete && c.profit !== null && (
+      {!c.is_complete && c.profit !== null && !noCost && (
         <p className="rounded-[10px] border border-[#f1d9a6] bg-[#fff8e8] px-4 py-3 text-sm text-[#6b4a07]" data-testid="incomplete">
           <span className="font-semibold">ต้นทุนยังไม่ครบ</span> — กำไรที่แสดงอาจลดลงเมื่อใส่ต้นทุนที่เหลือ
         </p>
@@ -99,12 +101,34 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
               <li key={i}>
                 {warningText(w, lineOf, costOf)}
                 {w.cost_id && <> <Link href={`${base}/${w.cost_id}/edit`} className={linkText}>เปิดต้นทุน</Link></>}
+                {w.set_id && <> <Link href={`${base}/compare/${w.set_id}`} className={linkText}>เลือกราคา</Link></>}
+                {w.code === "multi_supplier" && <> <Link href={`${base}/compare/new?line=${w.line_id}`} className={linkText}>เทียบราคา</Link></>}
               </li>
             ))}
           </ul>
         </section>
       )}
       {error && !asking && <p role="alert" className="rounded-[10px] border border-[#f3c9c5] bg-[#fdebe9] px-4 py-3 text-sm text-[#9b2f29]">{error}</p>}
+
+      {c.sets.length > 0 && (
+        <section className="rounded-[14px] border border-line bg-white p-4 sm:p-5" data-testid="cost-sets">
+          <h2 className="text-base font-bold text-ink">เทียบราคา {c.sets.length} ชุด</h2>
+          <ul className="mt-1 divide-y divide-line">
+            {c.sets.map((s) => {
+              const options = compareOptions(s, c.costs);
+              const chosen = options.find((o) => o.no === s.chosen_option);
+              return (
+                <li key={s.id}>
+                  <Link href={`${base}/compare/${s.id}`} className="flex min-h-[48px] flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2 text-sm hover:bg-[#f0f8fc]">
+                    <span className="min-w-0"><span className="font-semibold text-ink">{s.name}</span> <span className="text-muted">· {options.length} ทาง</span></span>
+                    {chosen ? <span className="text-ink">ใช้ {chosen.name} <span className="tabular-nums">{formatBaht(chosen.total)}</span></span> : <StatusPill tone="warning">รอเลือกราคา</StatusPill>}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       <Panel>
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -121,7 +145,10 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
               </button>
             ))}
           </div>
-          <Link href={`${base}/new`} className={btnPrimary}>+ เพิ่มต้นทุน</Link>
+          <div className="flex flex-wrap gap-2">
+            {c.costs.length > 0 && <Link href={`${base}/compare/new`} className={btnSecondary}>เทียบราคา</Link>}
+            <Link href={`${base}/new`} className={btnPrimary}>+ เพิ่มต้นทุน</Link>
+          </div>
         </div>
 
         {view === "line" &&
@@ -148,8 +175,8 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
                       <Num label="ต้นทุน">{l.cost_count ? formatBaht(l.cost) : "—"}</Num>
                       <Num label="กำไร*" negative={l.profit < 0}>{l.cost_count || l.status === "complete" ? formatBaht(l.profit) : "—"}</Num>
                       <div className="col-span-3 flex flex-wrap items-center gap-x-3 md:col-span-1 md:flex-col md:items-start">
-                        <StatusPill tone={LINE_STATUS[l.status].tone}>{LINE_STATUS[l.status].label}</StatusPill>
-                        {l.status === "stale" && (
+                        {l.undecided ? <StatusPill tone="warning">รอเลือกราคา</StatusPill> : <StatusPill tone={LINE_STATUS[l.status].tone}>{LINE_STATUS[l.status].label}</StatusPill>}
+                        {l.status === "stale" && !l.undecided && (
                           <span className="text-xs text-[#8f5c05]">
                             {Number(l.old_quantity) !== Number(l.quantity)
                               ? `จำนวน ${formatQty(l.old_quantity ?? 0)} → ${formatQty(l.quantity)}`
@@ -164,7 +191,7 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
                       </div>
                       <div className="col-span-3 flex flex-wrap items-center gap-x-4 md:col-span-full">
                         <Link href={`${base}/new?line=${l.line_id}`} className={smallLink} aria-label={`เพิ่มต้นทุนให้ ${lineName(l)}`}>+ เพิ่มต้นทุน</Link>
-                        {l.status === "complete" ? (
+                        {l.undecided ? null : l.status === "complete" ? (
                           <button type="button" disabled={busy} onClick={() => setCheck(l, false)} className={smallLink}>ยังไม่ครบ</button>
                         ) : l.cost_count > 0 ? (
                           <button type="button" disabled={busy} onClick={() => setCheck(l, true)} className={smallLink} aria-label={`ต้นทุนครบแล้ว ${lineName(l)}`}>
@@ -177,7 +204,7 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
                           <details className="text-sm open:basis-full">
                             <summary className={`${smallLink} cursor-pointer`}>ดูต้นทุน {l.cost_count} รายการ</summary>
                             <ul className="mb-1 divide-y divide-line rounded-[9px] bg-[#f7f9fb] px-3">
-                              {c.costs.flatMap((x) => {
+                              {c.costs.filter((x) => x.counted).flatMap((x) => {
                                 const s = x.shares.find((y) => y.line_id === l.line_id);
                                 return s
                                   ? [
@@ -239,12 +266,18 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
                         {x.description.split("\n")[0]}
                       </p>
                       <p className="mt-0.5 text-xs text-muted">{costSub(x)}</p>
+                      {x.compare_set_id && (
+                        <p className="mt-0.5 text-xs">
+                          <Link href={`${base}/compare/${x.compare_set_id}`} className="font-semibold text-[#1676a8] hover:underline">เทียบราคา ทาง {x.option_no}</Link>
+                          {!x.counted && <span className="font-semibold text-[#8f5c05]"> · ไม่นับในต้นทุนรวม</span>}
+                        </p>
+                      )}
                     </div>
                     <p className="text-sm tabular-nums text-ink md:text-right">
                       {formatQty(x.quantity)} {x.unit ?? ""} × {formatMoney(x.unit_cost, x.currency)}
                       {x.currency !== "THB" && <span className="block text-xs text-muted">อัตรา {Number(x.fx_rate)}</span>}
                     </p>
-                    <p className="font-semibold tabular-nums text-ink md:text-right">{formatBaht(x.amount_thb)}</p>
+                    <p className={`font-semibold tabular-nums md:text-right ${x.counted ? "text-ink" : "text-muted"}`}>{formatBaht(x.amount_thb)}</p>
                     <p className="text-sm text-ink">
                       <span className="text-muted md:hidden">ใช้กับ </span>
                       {x.shares.length === 0
@@ -299,6 +332,8 @@ function warningText(w: CostWarning, lines: Map<string, SalesLine>, costs: Map<s
   switch (w.code) {
     case "orphan": return `${cost} — ผูกกับรายการขายที่ถูกตัดออก ยังนับเป็นต้นทุน ให้ย้ายไปรายการอื่นหรือนำออก`;
     case "import_missing": return `${cost} — ยังไม่รวมค่านำเข้า ให้เพิ่มเป็นต้นทุนแยก แล้วแก้สถานะที่ต้นทุนนี้`;
+    case "undecided": return `${w.detail} — ยังไม่ได้เลือกว่าจะใช้ราคาไหน จึงยังไม่รวมในต้นทุน`;
+    case "superseded_price": return `${cost} — ยังใช้ราคาเดิมของ ${w.detail} ที่ถูกแทนที่แล้ว ตรวจว่ายังใช้ราคานี้ หรือนำออกแล้วเลือกจากฉบับใหม่`;
     case "multi_supplier": return `${line} — ใช้ราคาจากหลายใบ (${w.detail}) ตรวจว่าไม่ใช่ราคาเปรียบเทียบของสิ่งเดียวกัน`;
     case "stock_and_supplier": return `${line} — มีทั้งของจากสต็อกและจาก Supplier ตรวจว่าไม่ได้นับของชิ้นเดียวกันสองครั้ง`;
     case "same_product": return `${w.detail} — สินค้าในสต็อกเดียวกันถูกใส่มากกว่าหนึ่งรายการ`;

@@ -2,22 +2,25 @@
 // (supplier_quotes_mf) and never counted in a project's sales value. Amounts stay in the quoted currency;
 // exchange rates and cost-vs-sales comparisons are Phase 3.
 
-export type SupplierQuoteStatus = "draft" | "recorded" | "void";
+export type SupplierQuoteStatus = "draft" | "recorded" | "superseded" | "void"; // superseded: replaced by a newer price of the same supplier
 
 export const SUPPLIER_QUOTE_STATUS_LABEL: Record<SupplierQuoteStatus, string> = {
   draft: "ฉบับร่าง (รอตรวจ)",
   recorded: "บันทึกแล้ว",
+  superseded: "ถูกแทนที่แล้ว",
   void: "ยกเลิก",
 };
 export const SUPPLIER_QUOTE_STATUS_TONE: Record<SupplierQuoteStatus, "warning" | "success" | "gray"> = {
   draft: "warning",
   recorded: "success",
+  superseded: "gray",
   void: "gray",
 };
 export const SUPPLIER_QUOTE_EVENT_LABEL: Record<string, string> = {
   imported: "นำเข้าจากเอกสาร",
   recorded: "ตรวจแล้ว บันทึกราคา",
   voided: "ยกเลิก",
+  superseded: "ถูกแทนที่ด้วยราคาใหม่",
 };
 
 // common choices; any 3-letter ISO code is accepted by the database

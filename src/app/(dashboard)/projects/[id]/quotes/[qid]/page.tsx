@@ -16,6 +16,7 @@ import {
 } from "@/lib/quotations";
 import { PageHeading, Panel, PanelHead, StatusPill, linkText } from "../../../ui";
 import { QuotationActions } from "./QuotationActions";
+import { RevisionImpact, type Impact } from "./RevisionImpact";
 import { OpenDocumentButton } from "../../documents/OpenDocumentButton";
 import { DOC_KIND_LABEL, type DocKind } from "@/lib/documents";
 
@@ -69,6 +70,8 @@ export default async function QuotationPage({
       .eq("quotation_id", q.id)
       .order("created_at", { ascending: false }),
   ]);
+  // what this revision does to value, costs and profit (a draft: a preview against the confirmed one)
+  const { data: impact } = q.status === "draft" || q.status === "confirmed" ? await supabase.rpc("get_revision_impact", { p_quotation_id: q.id }) : { data: null };
   const imports = (extractions ?? []) as any[];
   // files of this quotation: linked ones + the files it was imported from (once each)
   const sourceDocs = new Map<string, any>();
@@ -147,6 +150,8 @@ export default async function QuotationPage({
         hasDraftInSeries={revs.some((r) => r.status === "draft")}
         confirmedInSeries={confirmedOther ? `${confirmedOther.doc_no} Rev.${confirmedOther.revision_no}` : null}
       />
+
+      {impact && <RevisionImpact projectId={params.id} impact={impact as Impact} />}
 
       <Panel>
         <PanelHead title="รายการ" sub={`${items.length} รายการ · ${VAT_MODE_LABEL[q.vat_mode as VatMode]}`} />

@@ -7,7 +7,7 @@ import { isAiResult, type AiResult } from "@/lib/aiExtract";
 import { aiReadMode } from "@/lib/aiGate";
 import { countPdfPages, readerModel, reserveUsd, typicalUsdPerPage } from "@/lib/aiOpenAI";
 import { PageHeading, linkText } from "../../../../ui";
-import { ImportWizard, type ImportTarget, type SavedMapping } from "./ImportWizard";
+import { ImportWizard, type ImportTarget, type ReplaceableQuote, type SavedMapping } from "./ImportWizard";
 import { ReadDocument, type LiveInfo } from "./ReadDocument";
 import { SourceSplit } from "../../SourceSplit";
 
@@ -117,6 +117,7 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
 
   const targets: ImportTarget[] = [];
   let supplierNames: string[] = [];
+  let replaceable: ReplaceableQuote[] = [];
   if (purpose === "sales") {
     const { data: quotes } = await supabase
       .from("quotations_mf")
@@ -142,10 +143,14 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
     }
   } else {
     // suggestions only: names used before for supplier prices and stock receipts (free text is still allowed)
-    const [{ data: used }, { data: received }] = await Promise.all([
+    const [{ data: used }, { data: received }, { data: current }] = await Promise.all([
       supabase.from("supplier_quotes_mf").select("supplier_name").order("created_at", { ascending: false }).limit(500),
       supabase.from("stock_in_mf").select("supplier").not("supplier", "is", null).order("created_at", { ascending: false }).limit(1000),
+      // prices this file may be a newer version of
+      supabase.from("supplier_quotes_mf").select("id, supplier_name, doc_no, currency, total, status, supersedes_id").eq("project_id", params.id).neq("status", "void").order("created_at", { ascending: false }),
     ]);
+    const live = (current ?? []) as (ReplaceableQuote & { status: string; supersedes_id: string | null })[];
+    replaceable = live.filter((s) => s.status === "recorded").map((s) => ({ ...s, waiting: live.some((x) => x.supersedes_id === s.id) }));
     const seen = new Map<string, string>();
     for (const n of [...((used ?? []) as any[]).map((r) => r.supplier_name), ...((received ?? []) as any[]).map((r) => r.supplier)]) {
       const t = String(n ?? "").trim();
@@ -175,6 +180,7 @@ export default async function ImportDocumentPage({ params }: { params: { id: str
         ai={aiSource}
         targets={targets}
         supplierNames={supplierNames}
+        replaceable={replaceable}
         savedMappings={savedMappings}
         cancelHref={back}
       />

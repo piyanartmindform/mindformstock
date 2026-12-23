@@ -49,6 +49,8 @@ import { btnPrimary, btnSecondary } from "../../../../ui";
 
 export type BaseLine = { line_id: string; line_no: number; item_code: string | null; description: string; quantity: number; unit: string | null };
 export type ImportTarget = { baseId: string | null; label: string; blocked: string | null; lines: BaseLine[] };
+// a recorded supplier price this file may be a newer version of (waiting: another draft is already going to replace it)
+export type ReplaceableQuote = { id: string; supplier_name: string; doc_no: string | null; currency: string; total: number; waiting: boolean };
 export type ImportPurpose = "sales" | "supplier";
 export type SavedMapping = { id: string; header_hash: string; spec: MappingSpec; use_count: number };
 
@@ -76,6 +78,7 @@ export function ImportWizard({
   ai,
   targets,
   supplierNames,
+  replaceable,
   savedMappings,
   cancelHref,
 }: {
@@ -86,6 +89,7 @@ export function ImportWizard({
   ai: { extractionId: string; model: string; result: AiResult; costUsd?: number | null; reused?: boolean } | null;
   targets: ImportTarget[];
   supplierNames: string[];
+  replaceable: ReplaceableQuote[];
   savedMappings: SavedMapping[]; // admin's saved layouts for this purpose: structure only, no labels or prices
   cancelHref: string;
 }) {
@@ -108,6 +112,7 @@ export function ImportWizard({
   const isSupplier = purpose === "supplier";
   const [docNo, setDocNo] = useState(aiHeader.doc_no ?? "");
   const [supplierName, setSupplierName] = useState(aiHeader.supplier_name ?? "");
+  const [replaces, setReplaces] = useState(""); // the supplier price this file replaces ("" = a new one)
   const [docDate, setDocDate] = useState(/^\d{4}-\d{2}-\d{2}$/.test(aiHeader.doc_date ?? "") ? aiHeader.doc_date! : "");
   const [currency, setCurrency] = useState(isCurrency(aiHeader.currency ?? "") ? aiHeader.currency! : "THB");
   const [vatMode, setVatMode] = useState<VatMode>(aiHeader.vat_mode ?? (isSupplier ? "none" : "exclusive"));
@@ -512,7 +517,7 @@ export function ImportWizard({
     const { data, error: rpcError } = isSupplier
       ? await supabase.rpc("import_supplier_quote_from_document", {
           ...common,
-          p_header: { supplier_name: supplierName.trim(), doc_no: docNo.trim(), doc_date: docDate || null, currency, ...vat },
+          p_header: { supplier_name: supplierName.trim(), doc_no: docNo.trim(), doc_date: docDate || null, currency, supersedes_id: replaces || null, ...vat },
         })
       : await supabase.rpc("import_quotation_from_document", {
           ...common,
@@ -908,15 +913,38 @@ export function ImportWizard({
         <h2 id="step4" className={stepTitle}>{++step}. {isSupplier ? "บันทึกเป็นราคา Supplier (ฉบับร่าง)" : "บันทึกเป็นฉบับร่าง"}</h2>
         <p className="mb-3 text-xs text-muted">
           {isSupplier
-            ? "ต้นทุนจาก Supplier — ไม่นับรวมในมูลค่างานขาย ตรวจกับเอกสารแล้วกด “ตรวจแล้ว บันทึกราคา” ในหน้าถัดไป"
+            ? `ต้นทุนจาก Supplier — ไม่นับรวมในมูลค่างานขาย ตรวจกับเอกสารแล้วกด “${replaces ? "ตรวจและแทนที่ฉบับเดิม" : "ตรวจแล้ว บันทึกราคา"}” ในหน้าถัดไป`
             : "ยังไม่นับเป็นมูลค่างานจนกว่าจะกด “ลูกค้ายืนยันฉบับนี้” ในหน้าถัดไป"}
         </p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {isSupplier ? (
             <>
+              {replaceable.length > 0 && (
+                <div className="flex min-w-0 flex-col gap-1 sm:col-span-2">
+                  <label htmlFor="imp-replaces" className={label}>เป็นราคาใหม่แทนฉบับเดิมหรือไม่</label>
+                  <select
+                    id="imp-replaces"
+                    value={replaces}
+                    onChange={(e) => {
+                      setReplaces(e.target.value);
+                      const old = replaceable.find((s) => s.id === e.target.value);
+                      if (old) setSupplierName(old.supplier_name); // a replacement is always the same supplier
+                    }}
+                    className={control}
+                  >
+                    <option value="">ไม่ใช่ — เป็นราคาใบใหม่</option>
+                    {replaceable.map((s) => (
+                      <option key={s.id} value={s.id} disabled={s.waiting}>
+                        แทนที่ {s.supplier_name} · {s.doc_no ?? "ไม่มีเลขที่"} · {formatMoney(s.total, s.currency)}{s.waiting ? " (มีราคาใหม่รอตรวจอยู่แล้ว)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                  {replaces && <p className="text-xs text-muted">ฉบับเดิมยังใช้อยู่ จนกว่าจะตรวจการจับคู่กับต้นทุนและกดแทนที่ในหน้าถัดไป</p>}
+                </div>
+              )}
               <div className="flex min-w-0 flex-col gap-1">
                 <label htmlFor="imp-supplier" className={label}>ชื่อ Supplier *</label>
-                <input id="imp-supplier" list="supplier-names" value={supplierName} onChange={(e) => setSupplierName(e.target.value)} autoComplete="off" className={control} />
+                <input id="imp-supplier" list="supplier-names" value={supplierName} disabled={!!replaces} onChange={(e) => setSupplierName(e.target.value)} autoComplete="off" className={control} />
                 <datalist id="supplier-names">
                   {supplierNames.map((n) => (
                     <option key={n} value={n} />
@@ -1014,7 +1042,7 @@ export function ImportWizard({
                   setDiscMode(e.target.value as "amount" | "percent");
                   setDiscAuto(false);
                 }}
-                className={`${control} w-24 shrink-0`}
+                className={`${control} !w-24 shrink-0`}
               >
                 <option value="amount">{isSupplier ? currency : "บาท"}</option>
                 <option value="percent">%</option>

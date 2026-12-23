@@ -29,7 +29,7 @@ export default async function SupplierQuotePage({
   searchParams,
 }: {
   params: { id: string; sid: string };
-  searchParams: { imported?: string; recorded?: string; voided?: string };
+  searchParams: { imported?: string; recorded?: string; voided?: string; replaced?: string };
 }) {
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect(`/projects/${params.id}`);
@@ -50,7 +50,7 @@ export default async function SupplierQuotePage({
   }
   if (!sq) notFound();
 
-  const [{ data: events }, { data: directory }, { data: extractions }] = await Promise.all([
+  const [{ data: events }, { data: directory }, { data: extractions }, { data: related }] = await Promise.all([
     supabase.from("supplier_quote_events_mf").select("id, action, actor, at, detail").eq("supplier_quote_id", sq.id).order("at", { ascending: false }),
     supabase.rpc("mf_user_directory"),
     supabase
@@ -59,6 +59,8 @@ export default async function SupplierQuotePage({
       .eq("supplier_quote_id", sq.id)
       .order("created_at", { ascending: false })
       .limit(1),
+    // the price this one replaces, and the one that replaces it
+    supabase.from("supplier_quotes_mf").select("id, doc_no, doc_date, status, supersedes_id, total, currency").or(`supersedes_id.eq.${sq.id}${sq.supersedes_id ? `,id.eq.${sq.supersedes_id}` : ""}`).neq("status", "void"),
   ]);
   const names = new Map(((directory ?? []) as { id: string; full_name: string | null }[]).map((u) => [u.id, u.full_name ?? "-"]));
   const status = sq.status as SupplierQuoteStatus;
@@ -72,6 +74,13 @@ export default async function SupplierQuotePage({
     | { mismatch: boolean; compared: Record<string, { document: number; system: number; difference: number }> }
     | undefined;
   const comparedTotals = (["subtotal", "vat", "total"] as const).filter((k) => totalsCheck?.compared?.[k]);
+  const older = ((related ?? []) as any[]).find((r) => r.id === sq.supersedes_id);
+  const newer = ((related ?? []) as any[]).find((r) => r.supersedes_id === sq.id);
+  const relatedLink = (r: any) => (
+    <Link href={`/projects/${params.id}/supplier-quotes/${r.id}`} className={linkText}>
+      {r.doc_no ?? "ไม่มีเลขที่"}{r.doc_date && ` · ${formatProjectDate(r.doc_date)}`} · {formatMoney(r.total, r.currency)}
+    </Link>
+  );
   const listHref = `/projects/${params.id}?tab=supplier`;
 
   return (
@@ -97,7 +106,7 @@ export default async function SupplierQuotePage({
       {searchParams.imported === "1" && status === "draft" && (
         <div role="status" className="rounded-[10px] border border-[#f1d9a6] bg-[#fff8e8] px-4 py-3 text-sm text-[#6b4a07]">
           <p className="font-semibold">นำเข้า {items.length} รายการจาก &ldquo;{sq.document?.file_name}&rdquo; เป็นฉบับร่างแล้ว</p>
-          <p className="mt-0.5">ตรวจรายการและยอดกับเอกสารของ Supplier แล้วกด &ldquo;ตรวจแล้ว บันทึกราคา&rdquo; — ถ้าผิดให้ยกเลิกแล้วนำเข้าใหม่</p>
+          <p className="mt-0.5">ตรวจรายการและยอดกับเอกสารของ Supplier แล้วกด &ldquo;{sq.supersedes_id ? "ตรวจและแทนที่ฉบับเดิม" : "ตรวจแล้ว บันทึกราคา"}&rdquo; — ถ้าผิดให้ยกเลิกแล้วนำเข้าใหม่</p>
           {warnings.length > 0 && (
             <ul className="mt-2 list-disc space-y-0.5 pl-5">
               {warnings.slice(0, 8).map((w, i) => (
@@ -114,6 +123,13 @@ export default async function SupplierQuotePage({
         </p>
       )}
       {searchParams.recorded === "1" && status === "recorded" && <Notice>✓ บันทึกราคาแล้ว — ใช้อ้างอิงต้นทุนได้ ไม่นับรวมในมูลค่างานขาย</Notice>}
+      {searchParams.replaced === "1" && status === "recorded" && <Notice>✓ แทนที่ราคาเดิมแล้ว — ต้นทุนที่จับคู่ใช้ราคาใหม่ ไปทวนและยืนยันที่ <Link href={`/projects/${params.id}?tab=cost`} className={linkText}>ต้นทุนและกำไร</Link></Notice>}
+      {(older || newer) && (
+        <div className="space-y-1 rounded-[10px] border border-line bg-white px-4 py-3 text-sm text-ink" data-testid="replacement">
+          {older && <p>{status === "draft" ? "ราคาใหม่ที่จะแทน" : "แทนที่"} {relatedLink(older)}{status === "draft" && <span className="text-muted"> — ฉบับเดิมยังใช้อยู่จนกว่าจะกดแทนที่</span>}</p>}
+          {newer && <p>{newer.status === "draft" ? "มีราคาใหม่รอตรวจ" : "ถูกแทนที่ด้วย"} {relatedLink(newer)}</p>}
+        </div>
+      )}
       {searchParams.voided === "1" && status === "void" && <Notice>✓ ยกเลิกราคานี้แล้ว และบันทึกเหตุผลไว้ในประวัติ</Notice>}
       {status === "void" && (
         <p className="rounded-[10px] border border-[#f3c9c5] bg-[#fdebe9] px-4 py-3 text-sm text-[#9b2f29]">
@@ -121,7 +137,7 @@ export default async function SupplierQuotePage({
         </p>
       )}
 
-      <SupplierQuoteActions key={`${sq.status}-${sq.updated_at}`} projectId={params.id} supplierQuoteId={sq.id} status={status} />
+      <SupplierQuoteActions key={`${sq.status}-${sq.updated_at}`} projectId={params.id} supplierQuoteId={sq.id} status={status} replaces={!!sq.supersedes_id} />
 
       <Panel>
         <PanelHead title="รายการ" sub={`${items.length} รายการ · ${VAT_MODE_LABEL[sq.vat_mode as VatMode]} · ${cur}`} />

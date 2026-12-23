@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { friendlyDbError } from "@/lib/projects";
@@ -14,7 +15,7 @@ const btnDangerOutline =
 
 // Record (checked against the document) / cancel a supplier price. Each is one database function call (admin-checked
 // there); the page reloads from the database afterwards. Mirrors QuotationActions.
-export function SupplierQuoteActions({ projectId, supplierQuoteId, status }: { projectId: string; supplierQuoteId: string; status: SupplierQuoteStatus }) {
+export function SupplierQuoteActions({ projectId, supplierQuoteId, status, replaces }: { projectId: string; supplierQuoteId: string; status: SupplierQuoteStatus; replaces: boolean }) {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>(null);
   const [reason, setReason] = useState("");
@@ -36,7 +37,7 @@ export function SupplierQuoteActions({ projectId, supplierQuoteId, status }: { p
     router.refresh();
   }
 
-  if (status === "void") return null;
+  if (status === "void" || status === "superseded") return null;
 
   return (
     <div className="space-y-3">
@@ -44,7 +45,8 @@ export function SupplierQuoteActions({ projectId, supplierQuoteId, status }: { p
         <button type="button" onClick={() => { setMode("void"); setError(""); }} className={btnDangerOutline}>
           ยกเลิกราคานี้
         </button>
-        {status === "draft" && (
+        {status === "draft" && replaces && <Link href={`${href}/replace`} className={btnPrimary}>ตรวจและแทนที่ฉบับเดิม</Link>}
+        {status === "draft" && !replaces && (
           <button type="button" onClick={() => { setMode("record"); setError(""); }} className={btnPrimary}>
             ตรวจแล้ว บันทึกราคา
           </button>

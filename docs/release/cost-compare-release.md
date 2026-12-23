@@ -1,0 +1,32 @@
+# Release plan: Phase 3A-2 Price comparison, supplier price replacement, revision impact
+
+Level 3 (migration). Nothing here has been run on Production. Every step needs the owner's explicit approval.
+
+Migration `20261226000000_cost_compare.sql`; rollback `supabase/rollback/20261226000000_cost_compare_rollback.sql`.
+
+## Order: migration first, then the app
+
+The migration adds one table and a few columns and changes no existing row: costs, shares, profit and completeness made by
+3A-1 are identical before and after (test M1), and every 3A-1 database test passes with it on top. The new app does not work
+without the migration.
+
+1. Confirm the target is MINDFORM `bttgvxzbggexjazgyuhy`. Take a database backup, stored outside Git.
+2. Read only: save counts and sums of `project_costs_mf`, `project_cost_shares_mf`, `supplier_quotes_mf`, `quotations_mf`,
+   `project_values_mf`, `products_mf` (`cost_thb`, `current_stock`).
+3. Apply the migration in one transaction and add its history row.
+4. Repeat the counts and sums: all identical. RLS on for `project_cost_sets_mf`; `anon` and staff read nothing;
+   `anon` can execute none of the new functions.
+5. Merge the PR, wait for the Production deployment, then open as Admin (read only): a project's cost tab, a supplier price,
+   and a quotation revision.
+
+## Rollback
+
+- App: promote the previous deployment. Totals and profit stay right because the database computes them. The old cost list
+  does not say which costs are options that aren't counted, and has no label for a replaced supplier price.
+- Database: the rollback script runs only while no comparison and no replacement exists; it then restores the previous
+  functions, rights, constraints and indexes exactly (test B2). After real use, roll back the app only.
+
+## Good to know
+
+- A replacement can't be undone with a button. To go back, import the earlier document again as the newer price.
+  The replaced price and the before/after amounts stay in the history.

@@ -42,7 +42,10 @@ export type SupplierItem = {
   unit_price: number;
   net: number; // the whole line before VAT after its share of the bill discount, in the quote's currency
   used_by: string | null;
+  superseded: boolean; // the quote was replaced; only offered to the cost already on it
 };
+// adding an option to a price comparison: which set, which option, and the sales lines its other options are for
+export type CompareTarget = { id: string; name: string; option: number; counted: boolean; central: boolean; lines: string[] };
 export type CostProduct = { id: string; name: string; model: string | null; unit: string; current_stock: number; cost_thb: number | null };
 
 const control =
@@ -65,6 +68,7 @@ export function CostForm({
   products = [],
   existing,
   presetLine,
+  compare,
 }: {
   projectId: string;
   source: CostSource;
@@ -73,9 +77,10 @@ export function CostForm({
   products?: CostProduct[];
   existing?: ProjectCost;
   presetLine?: string;
+  compare?: CompareTarget;
 }) {
   const router = useRouter();
-  const back = `/projects/${projectId}?tab=cost`;
+  const back = compare ? `/projects/${projectId}/costs/compare/${compare.id}` : `/projects/${projectId}?tab=cost`;
   const isSupplier = source === "supplier";
   const isStock = source === "stock";
   const isManual = !isSupplier && !isStock;
@@ -93,9 +98,9 @@ export function CostForm({
   const [importCost, setImportCost] = useState<ImportCost | "">(existing?.import_cost ?? "");
   const [note, setNote] = useState(existing?.note ?? "");
 
-  const [central, setCentral] = useState(existing ? existing.shares.length === 0 : costing.lines.length === 0);
+  const [central, setCentral] = useState(existing ? existing.shares.length === 0 : compare ? compare.central : costing.lines.length === 0);
   const [lines, setLines] = useState<Record<string, string>>(
-    existing ? Object.fromEntries(existing.shares.map((s) => [s.line_id, String(s.weight)])) : presetLine && costing.lines.some((l) => l.line_id === presetLine) ? { [presetLine]: "1" } : {}
+    existing ? Object.fromEntries(existing.shares.map((s) => [s.line_id, String(s.weight)])) : compare ? Object.fromEntries(compare.lines.map((l) => [l, "1"])) : presetLine && costing.lines.some((l) => l.line_id === presetLine) ? { [presetLine]: "1" } : {}
   ); // sales line -> custom weight
   const [method, setMethod] = useState<Exclude<ShareMethod, "central">>(existing && existing.share_method !== "central" ? existing.share_method : "value");
   const [lineSearch, setLineSearch] = useState("");
@@ -124,7 +129,9 @@ export function CostForm({
   const weights = chosen.map((o) => ({ line_id: o.line_id, weight: shareWeight(method, chosen.length, o.orphan ? undefined : o, lines[o.line_id]) }));
   const splits = ready ? amounts.map((a) => splitAmount(a!, weights)) : [];
   const shareOf = (id: string) => (splits.length && splits.every(Boolean) ? splits.reduce<bigint>((s, m) => s + (m!.get(id) ?? ZERO), ZERO) : null);
-  const newTotal = total === null ? null : costing.total_cost - (existing?.amount_thb ?? 0) + Number(total) / 100;
+  // an option of a comparison that isn't the chosen one is saved but not counted
+  const counts = existing ? existing.counted : !compare || compare.counted;
+  const newTotal = total === null ? null : counts ? costing.total_cost - (existing?.amount_thb ?? 0) + Number(total) / 100 : costing.total_cost;
 
   // the confirmation belongs to exactly what is on screen: any change asks for it again
   const basis = JSON.stringify([picked, fx, productId, quantity, unitCost, priceVat, vatRate, importCost, central, lines, method]);
@@ -187,7 +194,7 @@ export function CostForm({
     if (problem) return;
     setSaving(true);
     const num = (v: string) => v.replace(/,/g, "").trim();
-    const common = { note, import_cost: importCost, confirmed: isConfirmed };
+    const common = { note, import_cost: importCost, confirmed: isConfirmed, ...(compare ? { compare_set_id: compare.id, option_no: String(compare.option) } : {}) };
     const costs = isSupplier
       ? items.map((i) => ({
           ...common,
@@ -208,7 +215,7 @@ export function CostForm({
       setError(friendlyDbError(e2));
       return;
     }
-    router.push(`${back}&costSaved=1`);
+    router.push(compare ? back : `${back}&costSaved=1`);
     router.refresh();
   }
 
@@ -232,7 +239,7 @@ export function CostForm({
           {COST_SOURCES.map((s) => (
             <Link
               key={s}
-              href={`/projects/${projectId}/costs/new?source=${s}${presetLine ? `&line=${presetLine}` : ""}`}
+              href={`/projects/${projectId}/costs/new?source=${s}${presetLine ? `&line=${presetLine}` : ""}${compare ? `&set=${compare.id}&option=${compare.option}` : ""}`}
               aria-current={s === source ? "page" : undefined}
               className={`inline-flex min-h-[44px] items-center rounded-[9px] border px-4 text-sm font-semibold md:min-h-9 ${s === source ? "border-brand bg-[#e7f4fc] text-[#1677a9]" : "border-line bg-white text-ink hover:bg-[#f1f7fb]"}`}
             >
@@ -279,6 +286,7 @@ export function CostForm({
                                     {(i.item_code || i.group_name) && " · "}
                                     {formatQty(i.quantity)} {i.unit ?? ""} × {formatMoney(i.unit_price, i.currency)}
                                   </span>
+                                  {i.superseded && <span className="block text-xs font-semibold text-[#8f5c05]">ใบนี้ถูกแทนที่ด้วยราคาใหม่แล้ว</span>}
                                   {locked && <span className="block text-xs font-semibold text-[#8f5c05]">ใช้เป็นต้นทุนแล้ว</span>}
                                 </span>
                                 <span className="whitespace-nowrap text-right text-sm tabular-nums">{formatMoney(i.net, i.currency)}</span>
@@ -461,6 +469,7 @@ export function CostForm({
               </ul>
             </div>
             <dl className="space-y-1.5">
+              {!counts && <p className="text-[#8f5c05]" data-testid="not-counted">บันทึกเป็นทางเลือกเพื่อเทียบราคา ยังไม่นับในต้นทุนรวม</p>}
               <div className="flex justify-between gap-4 font-bold text-ink"><dt>ต้นทุนก่อน VAT</dt><dd className="tabular-nums" data-testid="preview-total">{baht(total)}</dd></div>
               <div className="flex justify-between gap-4"><dt className="text-muted">ต้นทุนรวมหลังบันทึก</dt><dd className="tabular-nums">{formatBaht(newTotal)}</dd></div>
               {costing.revenue !== null && <div className="flex justify-between gap-4"><dt className="text-muted">กำไรประมาณการหลังบันทึก</dt><dd className="tabular-nums">{formatBaht(costing.revenue - newTotal!)}</dd></div>}

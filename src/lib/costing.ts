@@ -64,6 +64,7 @@ export type SalesLine = {
   old_quantity: number | null;
   old_line_total: number | null;
   line_total: number;
+  undecided: boolean; // part of a comparison without a chosen option
 };
 export type CostShare = { line_id: string; weight: number; amount_thb: number; orphan: boolean; item_code?: string | null; description?: string };
 export type ProjectCost = {
@@ -96,9 +97,14 @@ export type ProjectCost = {
   product_name: string | null;
   product_model: string | null;
   product_cost_now: number | null;
+  supplier_status: string | null;
+  counted: boolean; // false: an option of a comparison that isn't the chosen one
+  compare_set_id: string | null;
+  option_no: number | null;
   shares: CostShare[];
 };
-export type CostWarning = { code: string; line_id: string | null; cost_id: string | null; detail: string | null };
+export type CostWarning = { code: string; line_id: string | null; cost_id: string | null; detail: string | null; set_id?: string };
+export type CompareSet = { id: string; name: string; chosen_option: number | null };
 export type Costing = {
   revenue: number | null; // null: no confirmed quotation
   total_cost: number;
@@ -111,10 +117,25 @@ export type Costing = {
   is_complete: boolean;
   central_pending: boolean; // overhead changed since it was last confirmed
   cost_revision: number; // sent back with a confirmation: refused if a cost changed meanwhile
+  sets: CompareSet[]; // open price comparisons
   lines: SalesLine[];
   costs: ProjectCost[];
   warnings: CostWarning[];
 };
+
+// The options of a comparison with their totals, in option order. Money is added in satang.
+export function compareOptions(set: CompareSet, costs: ProjectCost[]): { no: number; name: string; total: number; costs: ProjectCost[] }[] {
+  const nos = Array.from(new Set(costs.filter((x) => x.compare_set_id === set.id).map((x) => x.option_no!))).sort((a, b) => a - b);
+  return nos.map((no) => {
+    const own = costs.filter((x) => x.compare_set_id === set.id && x.option_no === no);
+    return {
+      no,
+      name: Array.from(new Set(own.map((x) => x.supplier_name ?? COST_SOURCE_LABEL[x.source_type]))).join(" + "),
+      total: own.reduce((s, x) => s + Math.round(Number(x.amount_thb) * 100), 0) / 100,
+      costs: own,
+    };
+  });
+}
 
 // first line of a (possibly multi-line) description, with its code: "A-01 · ตู้"
 export function lineName(l: { item_code?: string | null; description?: string }): string {
