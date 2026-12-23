@@ -68,6 +68,9 @@ try {
   const edit = (c, note) => one(c, "select update_project_cost($1, 1, $2::jsonb, 'central', '[]'::jsonb)", [id, JSON.stringify({ quantity: "1", import_cost: "na", confirmed: true, note })]);
   r = await race("X5 two admins edit the same cost", () => edit(A, "A"), () => edit(B, "B"));
   record("X5 second refused, first edit kept", !r.ok && /ถูกแก้ไขไปแล้ว/.test(r.msg) && (await one(sup, "select note from project_costs_mf where id = $1", [id])).note === "A", r.msg);
+  const rev = (await one(sup, "select mf_cost_revision($1) n", [project])).n;
+  r = await race("X6 confirm 'complete' while a cost is being removed", () => one(A, "select remove_project_cost($1, 'x')", [id]), () => one(B, "select confirm_central_costs($1, $2)", [project, rev]));
+  record("X6 confirmation refused, still to be confirmed", !r.ok && /เปลี่ยนไประหว่าง/.test(r.msg) && (await one(sup, "select mf_central_pending($1) p", [project])).p === true, r.msg);
 } finally {
   await sup.query("delete from project_cost_events_mf where project_id = $1", [project]);
   await sup.query("delete from project_costs_mf where project_id = $1", [project]);

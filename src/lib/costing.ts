@@ -60,6 +60,7 @@ export type SalesLine = {
   cost_count: number;
   status: LineStatus;
   no_cost_reason: string | null;
+  cost_changed: boolean; // a cost changed after the line was confirmed
   old_quantity: number | null;
   old_line_total: number | null;
   line_total: number;
@@ -108,6 +109,8 @@ export type Costing = {
   line_count: number;
   complete_count: number;
   is_complete: boolean;
+  central_pending: boolean; // overhead changed since it was last confirmed
+  cost_revision: number; // sent back with a confirmation: refused if a cost changed meanwhile
   lines: SalesLine[];
   costs: ProjectCost[];
   warnings: CostWarning[];

@@ -63,7 +63,9 @@ const add = (db, p, costs, method, shares, req = crypto.randomUUID()) =>
 const update = (db, id, v, cost, method, shares) =>
   q(db, "select update_project_cost($1, $2, $3::jsonb, $4, $5::jsonb) r", [id, v, j(cost), method, j(shares)]).then((r) => r[0].r);
 const remove = (db, id, why = "ทดสอบ") => q(db, "select remove_project_cost($1, $2)", [id, why]);
-const check = (db, p, l, done, why = null) => q(db, "select set_cost_line_check($1, $2, $3, $4, $5)", [p, l.line_id, l.quotation_id, done, why]);
+const check = async (db, p, l, done, why = null, rev = null) =>
+  q(db, "select set_cost_line_check($1, $2, $3, $4, $5, $6)", [p, l.line_id, l.quotation_id, rev ?? (await costing(db, p)).cost_revision, done, why]);
+const central = async (db, p, rev = null) => q(db, "select confirm_central_costs($1, $2)", [p, rev ?? (await costing(db, p)).cost_revision]);
 const L = (...lines) => lines.map((l) => ({ line_id: l.line_id }));
 const items = (db, id) => q(db, "select * from quotation_items_mf where quotation_id = $1 order by line_no", [id]);
 const back = (i) => ({ item_code: i.item_code, description: i.description, unit: i.unit, quantity: i.quantity, unit_price: i.unit_price,
@@ -258,7 +260,12 @@ c = await costing(db, P1);
 record("K1 all lines complete, but 'import cost missing' keeps the project incomplete", c.complete_count === 4 && !c.is_complete);
 await update(db, usd, 1, sup(SB.items[0], { fx_rate: "33.5", fx_date: "2026-12-22", import_cost: "separate" }), "value", L(C));
 c = await costing(db, P1);
-record("K2 after stating it, the project is complete", c.is_complete);
+record("K2a that edit asks for the line again", !c.is_complete && c.complete_count === 3 && c.lines[2].status === "stale");
+await check(db, P1, C, true);
+record("K2b overhead added since the start still has to be confirmed", !(await costing(db, P1)).is_complete && (await costing(db, P1)).central_pending);
+await central(db, P1);
+c = await costing(db, P1);
+record("K2 after stating it, the project is complete", c.is_complete && !c.central_pending);
 const Px = await saveQuote(db, null, P2, "ชุดเปล่า", { doc_no: "QT-2", vat_mode: "none" }, [{ description: "งานฟรี", quantity: "1", unit_price: "0" }, { description: "งาน", quantity: "1", unit_price: "100" }]);
 let c2 = await costing(db, P2);
 record("K3 only a draft: no revenue, no profit number, no lines", c2.revenue === null && c2.profit === null && c2.lines.length === 0);
@@ -324,6 +331,71 @@ await as(db, ADMIN);
   record("R16 an imported revision keeps the confirmed match; the other line is new", got[0].line_id === old[1].line_id && !old.some((o) => o.line_id === got[1].line_id));
 }
 
+// --------------------------------------------------------------------------- any cost change asks for a new confirmation (Codex review)
+{
+  const g = await fresh();
+  await g.exec(MIGRATION);
+  await as(g, ADMIN);
+  const pg = (await q(g, "insert into projects_mf (customer_id, name) values ($1, 'งานทวน') returning id", [CUST_A]))[0].id;
+  const qg = await saveQuote(g, null, pg, "ชุดทวน", { doc_no: "QT-G", vat_mode: "none" },
+    ["A", "B", "C"].map((d) => ({ description: d, quantity: "1", unit_price: "10000" })));
+  await q(g, "select confirm_quotation($1)", [qg]);
+  const state = async () => (await costing(g, pg)).lines.map((l) => l.status).join(" ");
+  const lines = async () => (await costing(g, pg)).lines;
+  const confirmAll = async () => { for (const l of await lines()) await check(g, pg, l, true, l.cost_count ? null : "ของแถม"); };
+  const [ga, gb, gc] = await lines();
+  const cost = (n, price = "100") => manual("labour", n, "1", price);
+  const g1 = (await add(g, pg, [cost("แรง 1"), cost("แรง 2")], "equal", L(ga))).ids;
+  const gShared = (await add(g, pg, [cost("แรงร่วม")], "equal", L(ga, gb))).ids[0];
+  await confirmAll();
+  record("G0 all three confirmed", (await state()) === "complete complete complete" && (await costing(g, pg)).is_complete, await state());
+  await remove(g, g1[0]);
+  record("G1 removing PART of a line's labour: that line must be confirmed again, the others stay", (await state()) === "stale complete complete" && !(await costing(g, pg)).is_complete, await state());
+  await confirmAll();
+  record("G2 confirming again makes it complete", (await state()) === "complete complete complete", await state());
+  await update(g, g1[1], 1, cost("แรง 2", "50"), "equal", L(ga));
+  record("G3 editing an amount", (await state()) === "stale complete complete", await state());
+  await confirmAll();
+  await add(g, pg, [cost("แรง 3")], "equal", L(gb));
+  record("G4 adding a cost", (await state()) === "complete stale complete", await state());
+  await confirmAll();
+  await add(g, pg, [cost("แรง C")], "equal", L(gc));
+  record("G5 adding a cost to a line confirmed as 'no cost'", (await state()) === "complete complete stale", await state());
+  await confirmAll();
+  await update(g, g1[1], 2, cost("แรง 2", "50"), "equal", L(gc));
+  record("G6 moving a cost: both the old and the new line", (await state()) === "stale complete stale", await state());
+  await confirmAll();
+  await remove(g, gShared);
+  record("G7 removing a shared cost: every line that shared it (A has no cost left)", (await state()) === "none stale complete", await state());
+  // overhead belongs to no line: it has its own confirmation
+  await confirmAll();
+  record("G8 no overhead yet: nothing extra to confirm", (await costing(g, pg)).is_complete);
+  const ov = (await add(g, pg, [cost("แรงส่วนกลาง 1"), cost("แรงส่วนกลาง 2")], "central", [])).ids;
+  const okNow = async () => { const x = await costing(g, pg); return `${x.is_complete} ${x.central_pending} ${x.complete_count}`; };
+  record("G9 adding overhead: project not complete, lines untouched", (await okNow()) === "false true 3", await okNow());
+  await central(g, pg);
+  record("G10 confirmed once", (await okNow()) === "true false 3", await okNow());
+  await remove(g, ov[0]);
+  record("G11 removing PART of the overhead labour", (await okNow()) === "false true 3", await okNow());
+  await central(g, pg);
+  await update(g, ov[1], 1, cost("แรงส่วนกลาง 2"), "equal", L(gb));
+  record("G12 moving overhead to a line: both must be confirmed", (await okNow()) === "false true 2" && (await state()) === "complete stale complete", await okNow());
+  await confirmAll();
+  await central(g, pg);
+  // a confirmation from a screen that shows older costs
+  const seen = (await costing(g, pg)).cost_revision;
+  const last = (await add(g, pg, [cost("เพิ่มโดยอีกคน")], "equal", L(gb))).ids[0];
+  await expectError("G13 'complete' from an outdated screen is refused", () => check(g, pg, gb, true, null, seen), /เปลี่ยนไประหว่าง/);
+  await expectError("G14 so is the overhead confirmation", () => central(g, pg, seen), /เปลี่ยนไประหว่าง/);
+  record("G15 and the line stays unconfirmed", (await state()) === "complete stale complete", await state());
+  await confirmAll();
+  await expectError("G16 a refused edit reopens nothing (all or nothing)", () => update(g, last, 1, cost("x", "-1"), "equal", L(gb)), /ต้องเป็นตัวเลข/);
+  record("G17 still complete", (await costing(g, pg)).is_complete);
+  const reopened = await q(g, "select count(*)::int n from project_cost_events_mf where action = 'line_reopened' and detail ? 'cost_id'");
+  record("G18 every reopening is in the history with its cost", reopened[0].n >= 8, reopened);
+  await g.close();
+}
+
 // --------------------------------------------------------------------------- live preview = database
 {
   let bad = 0, n = 0;
@@ -359,7 +431,7 @@ for (const [who, id] of [["staff", STAFF], ["outsider", OUTSIDER], ["anon", "ano
   record(`P1 ${who}: reads no cost row`, seen === 0);
   const calls = [["get_project_costing($1)", [P1]], ["get_cost_supplier_items($1)", [P1]], ["remove_project_cost($1, 'x')", [lab]],
     ["save_project_costs($1, '[]'::jsonb, 'central', '[]'::jsonb, gen_random_uuid())", [P1]],
-    ["update_project_cost($1, 2, '{}'::jsonb, 'central', '[]'::jsonb)", [lab]], ["set_cost_line_check($1, $1, $1, true, 'x')", [P1]]];
+    ["update_project_cost($1, 2, '{}'::jsonb, 'central', '[]'::jsonb)", [lab]], ["set_cost_line_check($1, $1, $1, 0, true, 'x')", [P1]], ["confirm_central_costs($1, 0)", [P1]]];
   let refused = 0;
   for (const [f, p] of calls) try { await q(db, `select ${f}`, p); } catch (e) { if (/Admin|permission denied/.test(e.message)) refused++; }
   record(`P2 ${who}: every function refused`, refused === calls.length, `${refused}/${calls.length}`);
@@ -370,9 +442,9 @@ for (const t of TABLES) for (const sql of [`delete from ${t}`, `update ${t} set 
   try { await q(db, sql); } catch (e) { if (/permission denied/.test(e.message)) direct++; }
 record("P3 admin can't write the tables directly", direct === TABLES.length * 2, direct);
 let internal = 0;
-for (const f of ["mf_project_sales_lines($1)", "mf_supplier_item_net($1)", "mf_project_cost_split($1)", "mf_project_cost_snapshot($1)", "mf_put_project_cost($1, null, '{}', null, null)", "mf_put_cost_shares($1, $1, 'central', '[]')"])
+for (const f of ["mf_project_sales_lines($1)", "mf_supplier_item_net($1)", "mf_project_cost_split($1)", "mf_project_cost_snapshot($1)", "mf_put_project_cost($1, null, '{}', null, null)", "mf_put_cost_shares($1, $1, 'central', '[]')", "mf_cost_touched($1, $1)", "mf_central_pending($1)", "mf_cost_revision($1)"])
   try { await q(db, `select ${f}`, [P1]); } catch (e) { if (/permission denied/.test(e.message)) internal++; }
-record("P4 internal helpers can't be called by a client", internal === 6, internal);
+record("P4 internal helpers can't be called by a client", internal === 9, internal);
 await as(db, "postgres");
 const rls = await q(db, "select relname from pg_class where relname = any($1) and not relrowsecurity", [TABLES]);
 record("P5 RLS is on for every new table", rls.length === 0);

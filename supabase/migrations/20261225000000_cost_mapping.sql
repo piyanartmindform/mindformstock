@@ -124,7 +124,8 @@ create table if not exists project_cost_checks_mf (
   quantity       numeric(12,3) not null,
   line_total     numeric(14,2) not null,
   checked_by     uuid,
-  checked_at     timestamptz not null default now()
+  checked_at     timestamptz not null default now(),
+  cost_changed_at timestamptz                    -- a cost of this line was added / edited / removed / moved after the check
 );
 
 create table if not exists project_cost_events_mf (
@@ -132,7 +133,8 @@ create table if not exists project_cost_events_mf (
   project_id uuid not null references projects_mf(id) on delete restrict,
   cost_id    uuid references project_costs_mf(id) on delete restrict,
   line_id    uuid references quotation_lines_mf(id) on delete restrict,
-  action     text not null check (action in ('added', 'edited', 'removed', 'line_completed', 'line_reopened')),
+  action     text not null check (action in ('added', 'edited', 'removed', 'line_completed', 'line_reopened',
+                                            'central_changed', 'central_confirmed')),
   actor      uuid,
   at         timestamptz not null default now(),
   detail     jsonb not null default '{}'::jsonb
@@ -564,6 +566,38 @@ begin
   update project_costs_mf set share_method = case when v_n = 0 then 'central' else p_method end where id = p_cost;
 end $$;
 
+-- "Complete" is a person's statement about the costs they saw, so any change of a cost ends it for everything that cost
+-- touches: each sales line sharing it, or the project's overhead. Called with the project locked: before AND after an edit
+-- (old and new lines), after an add, on a removal.
+create or replace function mf_cost_touched(p_project uuid, p_cost uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  with k as (
+    update project_cost_checks_mf set cost_changed_at = now()
+     where is_complete and cost_changed_at is null
+       and line_id in (select line_id from project_cost_shares_mf where cost_id = p_cost)
+    returning line_id)
+  insert into project_cost_events_mf (project_id, line_id, action, actor, detail)
+  select p_project, line_id, 'line_reopened', auth.uid(), jsonb_build_object('cost_id', p_cost) from k;
+  if (select share_method from project_costs_mf where id = p_cost) = 'central' and not mf_central_pending(p_project) then
+    insert into project_cost_events_mf (project_id, action, actor, detail)
+    values (p_project, 'central_changed', auth.uid(), jsonb_build_object('cost_id', p_cost));
+  end if;
+end $$;
+
+-- overhead changed since it was last confirmed (a project that never had overhead has nothing to confirm)
+create or replace function mf_central_pending(p_project uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select action = 'central_changed' from project_cost_events_mf
+                    where project_id = p_project and action in ('central_changed', 'central_confirmed') order by id desc limit 1), false)
+$$;
+
+-- the last cost change of a project: a confirmation made from an older screen is refused
+create or replace function mf_cost_revision(p_project uuid) returns bigint
+language sql stable security definer set search_path = public as $$
+  select coalesce(max(id), 0) from project_cost_events_mf where project_id = p_project and cost_id is not null
+$$;
+
 -- ---------------------------------------------------------------------------
 -- 5) Client functions (admin only)
 -- ---------------------------------------------------------------------------
@@ -595,6 +629,7 @@ begin
   for r in select e, ord from jsonb_array_elements(p_costs) with ordinality as o(e, ord) loop
     v_id := mf_put_project_cost(p_project_id, null, r.e, p_request_id, r.ord::int);
     perform mf_put_cost_shares(p_project_id, v_id, p_method, p_shares);
+    perform mf_cost_touched(p_project_id, v_id);
     insert into project_cost_events_mf (project_id, cost_id, action, actor, detail)
     values (p_project_id, v_id, 'added', auth.uid(), jsonb_build_object('after', mf_project_cost_snapshot(v_id)));
     v_ids := v_ids || v_id;
@@ -623,8 +658,10 @@ begin
     raise exception 'ต้นทุนนี้ถูกแก้ไขไปแล้วระหว่างที่เปิดหน้าอยู่ กรุณาโหลดหน้าใหม่ก่อนแก้' using errcode = 'P0001';
   end if;
   v_before := mf_project_cost_snapshot(p_id);
+  perform mf_cost_touched(c.project_id, p_id); -- where it was
   perform mf_put_project_cost(c.project_id, p_id, p_cost, null, null);
   perform mf_put_cost_shares(c.project_id, p_id, p_method, p_shares);
+  perform mf_cost_touched(c.project_id, p_id); -- where it is now
   insert into project_cost_events_mf (project_id, cost_id, action, actor, detail)
   values (c.project_id, p_id, 'edited', auth.uid(), jsonb_build_object('before', v_before, 'after', mf_project_cost_snapshot(p_id)));
   return jsonb_build_object('id', p_id, 'version', c.version + 1);
@@ -649,13 +686,15 @@ begin
   if not found then
     raise exception 'ต้นทุนนี้ถูกนำออกแล้ว' using errcode = 'P0001';
   end if;
+  perform mf_cost_touched(c.project_id, p_id);
   insert into project_cost_events_mf (project_id, cost_id, action, actor, detail)
   values (c.project_id, p_id, 'removed', auth.uid(), jsonb_build_object('reason', btrim(p_reason), 'amount_thb', c.amount_thb));
   return jsonb_build_object('id', p_id);
 end $$;
 
--- "ต้นทุนครบแล้ว" for one sales line. p_quotation_id: the revision on screen; refused if another one is confirmed now.
-create or replace function set_cost_line_check(p_project_id uuid, p_line_id uuid, p_quotation_id uuid, p_complete boolean, p_reason text default null) returns jsonb
+-- "ต้นทุนครบแล้ว" for one sales line. p_quotation_id / p_cost_revision: the quotation revision and the costs on screen;
+-- refused if either changed since.
+create or replace function set_cost_line_check(p_project_id uuid, p_line_id uuid, p_quotation_id uuid, p_cost_revision bigint, p_complete boolean, p_reason text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   s record;
@@ -671,6 +710,9 @@ begin
   if s.line_id is null or s.quotation_id is distinct from p_quotation_id then
     raise exception 'ใบเสนอราคาที่ยืนยันเปลี่ยนไปแล้ว กรุณาโหลดหน้าใหม่' using errcode = 'P0001';
   end if;
+  if p_complete and p_cost_revision is distinct from mf_cost_revision(p_project_id) then
+    raise exception 'ต้นทุนของโปรเจกต์นี้เปลี่ยนไประหว่างที่เปิดหน้าอยู่ กรุณาโหลดหน้าใหม่แล้วตรวจอีกครั้ง' using errcode = 'P0001';
+  end if;
   v_has_cost := exists (select 1 from project_cost_shares_mf h join project_costs_mf c on c.id = h.cost_id
                          where h.line_id = p_line_id and c.removed_at is null);
   if p_complete and not v_has_cost and v_reason is null then
@@ -681,12 +723,29 @@ begin
   on conflict (line_id) do update
     set is_complete = excluded.is_complete, no_cost_reason = excluded.no_cost_reason, item_code = excluded.item_code,
         description = excluded.description, unit = excluded.unit, quantity = excluded.quantity, line_total = excluded.line_total,
-        checked_by = excluded.checked_by, checked_at = excluded.checked_at;
+        checked_by = excluded.checked_by, checked_at = excluded.checked_at, cost_changed_at = null;
   insert into project_cost_events_mf (project_id, line_id, action, actor, detail)
   values (p_project_id, p_line_id, case when p_complete then 'line_completed' else 'line_reopened' end, auth.uid(),
           jsonb_strip_nulls(jsonb_build_object('quotation_id', s.quotation_id, 'description', s.description, 'quantity', s.quantity,
                                                'line_total', s.line_total, 'reason', v_reason)));
   return jsonb_build_object('line_id', p_line_id, 'is_complete', p_complete);
+end $$;
+
+-- "ส่วนกลางครบแล้ว": asked for after any change of the project's overhead costs
+create or replace function confirm_central_costs(p_project_id uuid, p_cost_revision bigint) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform mf_require_quotation_admin();
+  perform 1 from projects_mf where id = p_project_id for no key update;
+  if p_cost_revision is distinct from mf_cost_revision(p_project_id) then
+    raise exception 'ต้นทุนของโปรเจกต์นี้เปลี่ยนไประหว่างที่เปิดหน้าอยู่ กรุณาโหลดหน้าใหม่แล้วตรวจอีกครั้ง' using errcode = 'P0001';
+  end if;
+  if mf_central_pending(p_project_id) then
+    insert into project_cost_events_mf (project_id, action, actor, detail)
+    values (p_project_id, 'central_confirmed', auth.uid(), jsonb_build_object('amount_thb',
+      (select coalesce(sum(amount_thb), 0) from project_costs_mf where project_id = p_project_id and removed_at is null and share_method = 'central')));
+  end if;
+  return jsonb_build_object('project_id', p_project_id);
 end $$;
 
 -- Everything the cost screens show, computed in one place.
@@ -703,6 +762,7 @@ declare
   v_n int;
   v_done int;
   v_missing int;
+  v_central_pending boolean := mf_central_pending(p_project_id);
   v_today date := (now() at time zone 'Asia/Bangkok')::date;
 begin
   perform mf_require_quotation_admin();
@@ -716,12 +776,14 @@ begin
        x as (select * from mf_project_cost_split(p_project_id)),
        l as (
          select s.*, coalesce(t.cost, 0) as cost, coalesce(t.n, 0) as cost_count, k.no_cost_reason, k.checked_at,
+                k.cost_changed_at is not null as cost_changed,
                 k.quantity as old_quantity, k.line_total as old_line_total,
                 case
                   when k.line_id is null or not k.is_complete then case when t.n is null then 'none' else 'open' end
                   when (k.item_code, k.description, k.unit, k.quantity, k.line_total)
                        is distinct from (s.item_code, s.description, s.unit, s.quantity, s.line_total) then 'stale'
-                  when t.n is null and k.no_cost_reason is null then 'none'   -- its costs were removed after the check
+                  when k.cost_changed_at is not null or (t.n is null and k.no_cost_reason is null) -- its costs changed after the check
+                    then case when t.n is null then 'none' else 'stale' end
                   else 'complete' end as status
            from s
            left join (select line_id, sum(amount_thb) as cost, count(*) as n from x group by line_id) t on t.line_id = s.line_id
@@ -800,7 +862,8 @@ begin
     'profit', v_revenue - v_total,
     'profit_pct', case when v_revenue > 0 then round((v_revenue - v_total) * 100 / v_revenue, 1) end,
     'line_count', v_n, 'complete_count', v_done,
-    'is_complete', v_n > 0 and v_done = v_n and v_orphan = 0 and v_missing = 0,
+    'is_complete', v_n > 0 and v_done = v_n and v_orphan = 0 and v_missing = 0 and not v_central_pending,
+    'central_pending', v_central_pending, 'cost_revision', mf_cost_revision(p_project_id),
     'lines', v_lines, 'costs', v_costs, 'warnings', v_warn);
 end $$;
 
@@ -825,11 +888,12 @@ do $$
 declare f text;
 begin
   foreach f in array array['mf_project_sales_lines(uuid)', 'mf_supplier_item_net(uuid)', 'mf_project_cost_split(uuid)', 'mf_cost_number(text, text, int)',
-      'mf_project_cost_snapshot(uuid)', 'mf_put_project_cost(uuid, uuid, jsonb, uuid, int)', 'mf_put_cost_shares(uuid, uuid, text, jsonb)'] loop
+      'mf_project_cost_snapshot(uuid)', 'mf_put_project_cost(uuid, uuid, jsonb, uuid, int)', 'mf_put_cost_shares(uuid, uuid, text, jsonb)',
+      'mf_cost_touched(uuid, uuid)', 'mf_central_pending(uuid)', 'mf_cost_revision(uuid)'] loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
   end loop;
   foreach f in array array['save_project_costs(uuid, jsonb, text, jsonb, uuid)', 'update_project_cost(uuid, int, jsonb, text, jsonb)',
-      'remove_project_cost(uuid, text)', 'set_cost_line_check(uuid, uuid, uuid, boolean, text)', 'get_project_costing(uuid)', 'get_cost_supplier_items(uuid)'] loop
+      'remove_project_cost(uuid, text)', 'set_cost_line_check(uuid, uuid, uuid, bigint, boolean, text)', 'confirm_central_costs(uuid, bigint)', 'get_project_costing(uuid)', 'get_cost_supplier_items(uuid)'] loop
     execute format('revoke all on function %s from public, anon', f);
     execute format('grant execute on function %s to authenticated', f);
   end loop;

@@ -41,7 +41,7 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
     router.refresh();
   }
   const setCheck = (l: SalesLine, complete: boolean, why: string | null = null) =>
-    run("set_cost_line_check", { p_project_id: projectId, p_line_id: l.line_id, p_quotation_id: l.quotation_id, p_complete: complete, p_reason: why });
+    run("set_cost_line_check", { p_project_id: projectId, p_line_id: l.line_id, p_quotation_id: l.quotation_id, p_cost_revision: c.cost_revision, p_complete: complete, p_reason: why });
   function ask(kind: "check" | "remove", id: string) {
     setAsking({ kind, id });
     setReason("");
@@ -155,7 +155,9 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
                               ? `จำนวน ${formatQty(l.old_quantity ?? 0)} → ${formatQty(l.quantity)}`
                               : Number(l.old_line_total) !== Number(l.line_total)
                                 ? `ราคา ${formatBaht(l.old_line_total)} → ${formatBaht(l.line_total)}`
-                                : "รายละเอียดเปลี่ยน"}
+                                : l.cost_changed
+                                  ? "ต้นทุนเปลี่ยนหลังยืนยัน"
+                                  : "รายละเอียดเปลี่ยน"}
                           </span>
                         )}
                         {l.status === "complete" && l.no_cost_reason && <span className="text-xs text-muted">ไม่มีต้นทุน: {l.no_cost_reason}</span>}
@@ -204,6 +206,14 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
               </ul>
               <dl className="space-y-1.5 border-t border-line bg-[#f7f9fb] px-4 py-3 text-sm">
                 {c.central_cost > 0 && <Total label="ค่าใช้จ่ายส่วนกลางของโปรเจกต์" value={formatBaht(c.central_cost)} />}
+                {c.central_pending && (
+                  <div className="flex flex-wrap items-center justify-between gap-x-4" data-testid="central-pending">
+                    <dt className="text-[#8f5c05]">ส่วนกลางเปลี่ยน ยังไม่ยืนยันว่าครบ</dt>
+                    <dd>
+                      <button type="button" disabled={busy} onClick={() => run("confirm_central_costs", { p_project_id: projectId, p_cost_revision: c.cost_revision })} className={smallLink}>✓ ส่วนกลางครบแล้ว</button>
+                    </dd>
+                  </div>
+                )}
                 {c.orphan_cost > 0 && <Total label="ต้นทุนค้างจากรายการขายที่ถูกตัดออก (ยังนับรวม)" value={formatBaht(c.orphan_cost)} warn />}
                 <Total label="ต้นทุนรวม" value={formatBaht(c.total_cost)} strong />
               </dl>

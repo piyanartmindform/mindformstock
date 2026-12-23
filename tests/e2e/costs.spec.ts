@@ -177,6 +177,10 @@ test("admin: supplier, labour, stock and overhead costs -> profit; no double use
     await expect(line(page, n).getByRole("button", { name: "ยังไม่ครบ" })).toBeVisible();
   }
   await expect(cards(page)).toContainText("3/3 รายการ");
+  // overhead was added too: it has its own confirmation
+  await expect(page.getByTestId("incomplete")).toBeVisible();
+  await page.getByTestId("central-pending").getByRole("button", { name: "ส่วนกลางครบแล้ว" }).click();
+  await expect(page.getByTestId("central-pending")).toHaveCount(0);
   await expect(page.getByTestId("incomplete")).toHaveCount(0);
 
   // a supplier price in use can't be cancelled
@@ -197,6 +201,23 @@ test("admin: supplier, labour, stock and overhead costs -> profit; no double use
   await row.getByRole("button", { name: "นำออก", exact: true }).click();
   await expect(row).toHaveCount(0);
   expect(total(s.pid)).toBe(97025);
+  // the line still has other costs, but "complete" was said about the old ones: ask again (Codex review)
+  await page.getByRole("button", { name: "ตามรายการขาย" }).click();
+  await expect(line(page, "ชุดตู้ A")).toContainText("รอทวน");
+  await expect(line(page, "ชุดตู้ A")).toContainText("ต้นทุนเปลี่ยนหลังยืนยัน");
+  await expect(line(page, "ชุดตู้ B")).toContainText("ต้นทุนครบแล้ว");
+  await expect(cards(page)).toContainText("2/3 รายการ");
+  await expect(page.getByTestId("incomplete")).toBeVisible();
+  await noOverflow(page);
+  await page.screenshot({ path: `test-results/costs-${test.info().project.name}-recheck.png`, fullPage: true });
+  // someone else changes a cost while this page is open: confirming from here is refused
+  localChange(`${asAdmin} select save_project_costs('${s.pid}', '[{"source_type":"transport","description":"รถเพิ่ม","quantity":"1","unit_cost":"100","price_vat":"none"}]', 'central', '[]', gen_random_uuid())`);
+  await line(page, "ชุดตู้ A").getByRole("button", { name: /^ต้นทุนครบแล้ว/ }).click();
+  await alert(page, "ต้นทุนของโปรเจกต์นี้เปลี่ยนไประหว่างที่เปิดหน้าอยู่");
+  await page.reload();
+  await expect(page.getByTestId("central-pending")).toBeVisible();
+  await line(page, "ชุดตู้ A").getByRole("button", { name: /^ต้นทุนครบแล้ว/ }).click();
+  await expect(cards(page)).toContainText("3/3 รายการ");
   await page.goto(`/projects/${s.pid}/costs/new?source=supplier`);
   await expect(page.getByRole("checkbox", { name: /ตู้ W1300/ })).toBeEnabled();
 });
@@ -207,7 +228,7 @@ test("admin: a new quotation revision keeps costs on their lines, asks for a re-
   localChange(`${asAdmin}
     select save_project_costs('${s.pid}', '[{"source_type":"labour","description":"งาน A","quantity":"1","unit_cost":"1000","price_vat":"none"}]', 'equal', (select jsonb_agg(jsonb_build_object('line_id', line_id)) from quotation_items_mf where quotation_id = '${s.qid}' and line_no = 1), gen_random_uuid());
     select save_project_costs('${s.pid}', '[{"source_type":"other","description":"ของ C","quantity":"1","unit_cost":"500","price_vat":"none"}]', 'equal', (select jsonb_agg(jsonb_build_object('line_id', line_id)) from quotation_items_mf where quotation_id = '${s.qid}' and line_no = 3), gen_random_uuid());
-    select set_cost_line_check('${s.pid}', line_id, '${s.qid}', true, null) from quotation_items_mf where quotation_id = '${s.qid}' and line_no in (1, 3)`);
+    select set_cost_line_check('${s.pid}', line_id, '${s.qid}', mf_cost_revision('${s.pid}'), true, null) from quotation_items_mf where quotation_id = '${s.qid}' and line_no in (1, 3)`);
   await login(page, ADMIN);
   await page.goto(`/projects/${s.pid}/quotes/${s.qid}`);
   await page.getByRole("button", { name: "สร้างฉบับแก้ไข" }).click();

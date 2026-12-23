@@ -18,10 +18,14 @@ end $$;
 
 drop function if exists get_cost_supplier_items(uuid);
 drop function if exists get_project_costing(uuid);
-drop function if exists set_cost_line_check(uuid, uuid, uuid, boolean, text);
+drop function if exists confirm_central_costs(uuid, bigint);
+drop function if exists set_cost_line_check(uuid, uuid, uuid, bigint, boolean, text);
 drop function if exists remove_project_cost(uuid, text);
 drop function if exists update_project_cost(uuid, int, jsonb, text, jsonb);
 drop function if exists save_project_costs(uuid, jsonb, text, jsonb, uuid);
+drop function if exists mf_cost_touched(uuid, uuid);
+drop function if exists mf_central_pending(uuid);
+drop function if exists mf_cost_revision(uuid);
 drop function if exists mf_put_cost_shares(uuid, uuid, text, jsonb);
 drop function if exists mf_put_project_cost(uuid, uuid, jsonb, uuid, int);
 drop function if exists mf_project_cost_snapshot(uuid);
