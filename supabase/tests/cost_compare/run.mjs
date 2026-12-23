@@ -135,7 +135,7 @@ await expectError("S9 option number must be 1-9", () => saveSet(P.id, S, "x", [[
 await expectError("S10 a name is needed", () => saveSet(P.id, null, " ", [[lab, 1]], 1), /ตั้งชื่อ/);
 await expectError("S11 costs can't be added to an unknown set", () => add(P.id, [labour("x", 1, { compare_set_id: crypto.randomUUID(), option_no: "1" })], "value", [A]), /ไม่พบชุด/);
 await confirmAll(P.id);
-await rpc("update_project_cost", w2, 1, { quantity: "3", import_cost: "na", confirmed: true }, "value", [{ line_id: B.line_id }]);
+await rpc("update_project_cost", w2, 1, { quantity: "3", import_cost: "na", confirmed: true }, "value", [{ line_id: B.line_id }], (await costing(P.id)).cost_revision);
 c = await costing(P.id);
 record("S12 editing an option that isn't chosen changes nothing confirmed; it stays in the set", c.is_complete && c.costs.find((x) => x.id === w2).option_no === 1 && invariant(c));
 await removeCost(P.id, alt[1]);
@@ -250,6 +250,8 @@ record("R29 cancelling the draft leaves the current price in use", (await status
   const P3 = await project("O", LINES);
   const [L1, L2] = (await costing(P3.id)).lines;
   const [a, b] = await add(P3.id, [labour("เจ้า A", 1000), labour("เจ้า B", 900)], "value", [L1]);
+  const old = (await costing(P3.id)).costs; // the previous app's screen, from before the comparison
+  const oldEdit = (id) => rpc("update_project_cost", id, old.find((x) => x.id === id).version, { description: "แก้จากแอปเดิม", quantity: "3", unit_cost: "1", price_vat: "none" }, "value", [{ line_id: L1.line_id }]);
   const set = await saveSet(P3.id, null, "ติดตั้ง", [[a, 1], [b, 2]], 1);
   let seen = (await costing(P3.id)).cost_revision; // screen 1: option 2 isn't counted
   await choose(P3.id, set, 2); // screen 2
@@ -261,6 +263,9 @@ record("R29 cancelling the draft leaves the current price in use", (await status
   await expectError("O4 removing", () => removeCost(P3.id, a, seen), /เปลี่ยนไประหว่าง/);
   await expectError("O5 the previous app (no revision) can't add into a comparison", () => add(P3.id, [extra], "value", [L1], null), /รุ่นเก่า/);
   await expectError("O6 or remove a cost that is in one", () => removeCost(P3.id, a, null), /รุ่นเก่า/);
+  record("O14 (round 2) joining a comparison doesn't change a cost's version, so the version alone can't tell", [a, b].every((id) => now.costs.find((x) => x.id === id).version === old.find((x) => x.id === id).version));
+  await expectError("O15 the previous app can't edit the cost now in use", () => oldEdit(b), /รุ่นเก่า/);
+  await expectError("O16 or the one not in use", () => oldEdit(a), /รุ่นเก่า/);
   record("O7 every refused attempt changed nothing", j(now) === j(await costing(P3.id)));
   const req = crypto.randomUUID();
   seen = now.cost_revision;
@@ -287,6 +292,13 @@ record("R29 cancelling the draft leaves the current price in use", (await status
   const ok = near((await costing(P3.id)).costs.find((x) => x.id === plain).amount_thb, 20);
   await removeCost(P3.id, plain, null);
   record("O13 the previous app still adds, edits and removes ordinary costs", ok && !(await costing(P3.id)).costs.some((x) => x.id === plain));
+
+  c = await costing(P3.id);
+  await rpc("update_project_cost", b, c.costs.find((x) => x.id === b).version, { description: "เจ้า B", quantity: "1", unit_cost: "910", price_vat: "none" }, "value", [{ line_id: L1.line_id }], c.cost_revision);
+  record("O17 the current app still edits a cost in a comparison", near((await costing(P3.id)).costs.find((x) => x.id === b).amount_thb, 910));
+  await saveSet(P3.id, set, "ติดตั้ง", [], null);
+  await oldEdit(a);
+  record("O18 once the comparison is ended it is an ordinary cost again, also for the previous app", near((await costing(P3.id)).costs.find((x) => x.id === a).amount_thb, 3));
 }
 
 // --------------------------------------------------------------------------- effect of a sales revision

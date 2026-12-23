@@ -12,8 +12,8 @@ without the migration.
 
 The add, edit and remove functions get one optional argument (the cost revision of the admin's screen), so their signatures
 change. The 3A-1 app sends none and keeps working for ordinary costs, also in the minutes between the migration and the new
-app. Without a revision the database refuses only what that app can't know about: adding an option to a comparison, and
-removing a cost that is in a comparison or already moved to a newer supplier price ("กรุณาโหลดหน้าใหม่").
+app. Without a revision the database refuses only what that app can't know about: adding an option to a comparison,
+editing or removing a cost that is in one, and removing a cost already moved to a newer supplier price ("กรุณาโหลดหน้าใหม่").
 
 1. Confirm the target is MINDFORM `bttgvxzbggexjazgyuhy`. Take a database backup, stored outside Git.
 2. Read only: save counts and sums of `project_costs_mf`, `project_cost_shares_mf`, `supplier_quotes_mf`, `quotations_mf`,
@@ -29,7 +29,7 @@ removing a cost that is in a comparison or already moved to a newer supplier pri
 
 - App: promote the previous deployment. Totals and profit stay right because the database computes them. The old cost list
   does not say which costs are options that aren't counted, and has no label for a replaced supplier price. It also
-  can't remove costs that are in a comparison or moved to a newer price.
+  can't edit or remove costs that are in a comparison, or remove costs moved to a newer price.
 - Database: the rollback script runs only while no comparison and no replacement exists; it then restores the previous
   functions, rights, constraints and indexes exactly (test B2). After real use, roll back the app only.
 

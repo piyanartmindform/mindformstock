@@ -355,6 +355,10 @@ begin
   if p_cost_revision <> mf_cost_revision(c.project_id) then
     raise exception 'ต้นทุนของโปรเจกต์นี้เปลี่ยนไประหว่างที่เปิดหน้าอยู่ กรุณาโหลดหน้าใหม่แล้วตรวจอีกครั้ง' using errcode = 'P0001';
   end if;
+  -- a screen from before Phase 3A-2 can't know that this cost is in a comparison: joining one, or a new choice, keeps its version
+  if p_cost_revision is null and c.compare_set_id is not null then
+    raise exception 'หน้านี้เป็นรุ่นเก่า กรุณาโหลดหน้าใหม่แล้วตรวจต้นทุนนี้อีกครั้ง' using errcode = 'P0001';
+  end if;
   v_before := mf_project_cost_snapshot(p_id);
   perform mf_cost_touched(c.project_id, p_id); -- where it was
   perform mf_put_project_cost(c.project_id, p_id, p_cost, null, null);
