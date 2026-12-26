@@ -6,12 +6,12 @@ import { EditProductForm } from "./EditProductForm";
 
 async function getData(id: string) {
   const supabase = createClient();
-  const [productRes, categoriesRes, costs] = await Promise.all([
+  const [productRes, categoriesRes] = await Promise.all([
     supabase.from("products_mf").select(PRODUCT_COLUMNS).eq("id", id).single(),
     supabase.from("categories_mf").select("*").order("sort_order"),
-    getProductCosts([id]),
   ]);
   if (productRes.error) return null;
+  const costs = await getProductCosts([id]); // after the check above: an unknown product is "not found", not a failed cost
   return { product: { ...productRes.data, cost_thb: costs.get(id) ?? null }, categories: categoriesRes.data ?? [] };
 }
 

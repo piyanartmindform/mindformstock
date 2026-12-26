@@ -1,5 +1,6 @@
 -- Rollback for 20261227000000_product_cost_access.sql. No data is touched.
 -- Run it only after the rollback of 20261228000000 and after the app that uses these functions was reverted.
+-- The check below only sees the database rights; that the older app is live must be checked by a person.
 begin;
 
 do $$ begin

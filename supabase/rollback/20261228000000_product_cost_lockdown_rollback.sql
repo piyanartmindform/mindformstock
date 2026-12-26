@@ -1,5 +1,6 @@
 -- Rollback for 20261228000000_product_cost_lockdown.sql: gives back the previous rights and policies. No data is touched.
 -- Run it BEFORE going back to an older app. mf_m12_no_anon is still there, so anon still reads no QR or warranty row.
+-- WARNING: Staff can read AND change products_mf.cost_thb through the API again. Needs the owner's approval; see docs/release/product-cost-access-release.md.
 begin;
 
 revoke select, insert, update on products_mf from authenticated; -- also removes the per-column grants

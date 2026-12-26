@@ -57,14 +57,14 @@ ${["staff", "admin"].map((w) => [
   no(w, `${w}: cannot get it back from an update`, `update products_mf set name = name where id = '${P1}' returning cost_thb`),
   ok(w, `${w}: reads the other columns`, `select name || current_stock from products_mf where id = '${P1}'`, "ต้นทุน 150"),
 ].join("\n")).join("\n")}
-${no("staff", "staff: get_product_costs refused", `select count(*) from get_product_costs()`)}
+${no("staff", "staff: get_product_costs refused", `select count(*) from get_product_costs(array['${P1}'::uuid])`)}
 ${no("staff", "staff: save_product (edit) refused", `select save_product('${P1}', ${product(",'cost_thb',1")})`)}
 ${no("staff", "staff: save_product (new) refused", `select save_product(null, ${product(",'cost_thb',1")})`)}
 ${ok("owner", "cost unchanged after the refused calls", `select cost_thb from products_mf where id = '${P1}'`, "123.45")}
 
 ${ok("admin", "admin: reads one cost", `select cost_thb from get_product_costs(array['${P1}'::uuid])`, "123.45")}
 ${ok("admin", "admin: a missing cost stays null, not 0", `select cost_thb is null from get_product_costs(array['${P2}'::uuid])`, "true")}
-${ok("admin", "admin: reads all costs", `select (select count(*) from get_product_costs()) = (select count(*) from products_mf)`, "true")}
+${ok("admin", "admin: every id asked for is answered", `select (select count(*) from get_product_costs((select array_agg(id) from products_mf))) = (select count(id) from products_mf)`, "true")}
 ${no("admin", "admin: save without cost_thb is refused", `select save_product('${P1}', ${product("")})`, "P0001")}
 ${no("admin", "admin: unknown product is refused", `select save_product(gen_random_uuid(), ${product(",'cost_thb',1")})`, "P0001")}
 ${ok("admin", "admin: edits a product with its cost", `select save_product('${P1}', ${product(",'cost_thb',200.5,'current_stock',999,'is_active',false")})`)}
@@ -96,11 +96,11 @@ ${ok("staff", "staff: still reads warranty_items_mf", `select count(*) > 0 from 
 ${ok("outsider", "outsider: no product", `select count(id) from products_mf`, "0")}
 ${ok("outsider", "outsider: no QR code", `select count(*) from qr_codes_mf`, "0")}
 ${ok("outsider", "outsider: no warranty", `select count(*) from warranty_items_mf`, "0")}
-${no("outsider", "outsider: get_product_costs refused", `select count(*) from get_product_costs()`)}
+${no("outsider", "outsider: get_product_costs refused", `select count(*) from get_product_costs(array['${P1}'::uuid])`)}
 ${no("outsider", "outsider: save_product refused", `select save_product(null, ${product(",'cost_thb',1")})`)}
 
 ${TABLES.split(",").map((t) => no("anon", `anon: ${t} refused`, `select count(*) from ${t}`)).join("\n")}
-${[`is_admin_mf('${ADMIN}')`, "next_delivery_doc_no()", "update_own_full_name('x')", `decrement_stock('${P2}', 1)`, `increment_stock('${P2}', 1)`, "create_conversion(current_date, 'n', '[]'::jsonb)", `increment_expected_received('${P2}', 1)`, `increment_expected_sold('${P2}', 1)`, "count(*) from get_product_costs()", "save_product(null, '{}')", "get_public_warranty('TEST-COST-1')"]
+${[`is_admin_mf('${ADMIN}')`, "next_delivery_doc_no()", "update_own_full_name('x')", `decrement_stock('${P2}', 1)`, `increment_stock('${P2}', 1)`, "create_conversion(current_date, 'n', '[]'::jsonb)", `increment_expected_received('${P2}', 1)`, `increment_expected_sold('${P2}', 1)`, "count(*) from get_product_costs(null)", "save_product(null, '{}')", "get_public_warranty('TEST-COST-1')"]
     .map((f) => no("anon", `anon: ${f.replace(/\(.*/, "")} refused`, `select ${f}`)).join("\n")}
 ${ok("service", "public warranty page (service role) still finds the code", `select get_public_warranty('TEST-COST-1')::text like '%TEST-COST-1%'`, "true")}
 ${ok("service", "public warranty has no customer name or cost", `select get_public_warranty('TEST-COST-1')::text ~ 'ลูกค้าทดสอบ|cost'`, "false")}

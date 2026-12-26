@@ -7,13 +7,14 @@
 
 begin;
 
-create or replace function get_product_costs(p_ids uuid[] default null) returns table (product_id uuid, cost_thb numeric)
+-- By id only: the API cuts a result off at max_rows, so the caller asks in batches and checks that every id was answered.
+create or replace function get_product_costs(p_ids uuid[]) returns table (product_id uuid, cost_thb numeric)
 language plpgsql stable security definer set search_path = public as $$
 begin
   if not (mf_is_authorized() and is_admin_mf(auth.uid())) then
     raise exception 'ราคาต้นทุนดูได้เฉพาะผู้ดูแลระบบ (Admin)' using errcode = '42501';
   end if;
-  return query select p.id, p.cost_thb from products_mf p where p_ids is null or p.id = any (p_ids);
+  return query select p.id, p.cost_thb from products_mf p where p.id = any (p_ids);
 end $$;
 
 -- Add (p_id null) or edit a product, cost price included, in one step. Same columns as the two product forms wrote before.

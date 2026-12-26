@@ -51,7 +51,7 @@ test("staff: cost is refused through the API, everything else about products sti
   expect((await call(`products_mf?select=id&cost_thb=gt.1`)).status).toBe(403);
   expect((await call(`stock_out_mf?select=id,products_mf(cost_thb)`)).status).toBe(403);
   expect((await call(`products_mf?id=eq.${p.id}`, { method: "PATCH", body: '{"cost_thb":1}' })).status).toBe(403);
-  expect((await call("rpc/get_product_costs", { method: "POST", body: "{}" })).status).toBe(403);
+  expect((await call("rpc/get_product_costs", { method: "POST", body: JSON.stringify({ p_ids: [p.id] }) })).status).toBe(403);
   expect((await call("rpc/save_product", { method: "POST", body: JSON.stringify({ p_id: p.id, p: { name: "x", unit: "x", cost_thb: 1 } }) })).status).toBe(403);
   expect(await (await call(`products_mf?select=name,current_stock&id=eq.${p.id}`)).json()).toEqual([{ name: p.name, current_stock: 4 }]);
   expect(row(p.id)).toBe(`${p.name}|4|${COST}|t`);
@@ -99,6 +99,31 @@ test("admin: cost report and its print page add up as the database does", async 
   }
 });
 
+test("admin: more than 1,000 products - report and stock-cost page still have every product and its cost", async ({ page }) => {
+  test.setTimeout(120_000);
+  const tag = `zz-มาก ${crypto.randomUUID().slice(0, 8)}`;
+  const pid = crypto.randomUUID();
+  localChange(`insert into projects_mf (id, customer_id, name, status) values ('${pid}', 'e2e20000-0000-4000-8000-000000000001', 'งานสินค้ามาก E2E', 'in_progress');
+    insert into products_mf (category_id, name, unit, current_stock, cost_thb) select '${CATEGORY}', '${tag} ' || lpad(n::text, 4, '0'), 'ชิ้น', 1, n from generate_series(1, 1205) n`);
+  try {
+    // the limit is real here: one plain request is cut off at 1,000 without any error
+    expect((await (await (await api(ADMIN))("products_mf?select=id&is_active=eq.true")).json()).length).toBe(1000);
+    const total = Number(localRead("select sum(cost_thb * greatest(current_stock, 0)) from products_mf where is_active and cost_thb is not null"));
+    await login(page, ADMIN);
+    for (const path of ["/reports/cost", "/reports/cost/print"]) {
+      await page.goto(path);
+      await expect(page.getByText(`฿${total.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`).first()).toBeVisible();
+      await expect(page.getByText(`${tag} 1205`).first()).toBeAttached();
+    }
+    await page.goto(`/projects/${pid}/costs/new?source=stock`);
+    await expect(page.locator("#cost-product option")).toHaveCount(1 + Number(localRead("select count(*) from products_mf where is_active")));
+    await page.locator("#cost-product").selectOption({ label: `${tag} 1205` });
+    await expect(page.getByTestId("stock-reference")).toContainText("฿1,205.00");
+  } finally {
+    localChange(`delete from products_mf where name like '${tag} %'`);
+  }
+});
+
 test("admin: when costs cannot be loaded, the edit form does not open with an empty cost", async ({ page }) => {
   const p = product();
   await login(page, ADMIN);
@@ -106,10 +131,14 @@ test("admin: when costs cannot be loaded, the edit form does not open with an em
   try {
     await page.goto(`/products/${p.id}/edit`);
     await expect(page.locator('[name="cost_thb"]')).toHaveCount(0);
+    await page.goto("/reports/cost"); // an error, not a report without costs
+    await expect(page.getByRole("heading", { name: "สรุปต้นทุนสินค้า" })).toHaveCount(0);
   } finally {
     localChange("grant execute on function get_product_costs(uuid[]) to authenticated");
   }
   expect(row(p.id)).toBe(`${p.name}|4|${COST}|t`);
+  await page.goto(`/products/${crypto.randomUUID()}/edit`); // unknown product: "not found", as before
+  await expect(page.getByText("This page could not be found.")).toBeVisible();
 });
 
 test("public warranty page still opens without signing in", async ({ page }) => {
