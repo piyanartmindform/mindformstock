@@ -201,3 +201,20 @@ test("admin: today's costs incomplete without any difference: a warning, never '
   await expect(page.getByTestId("budget-same")).toHaveCount(0);
   await shot(page, "budget-incomplete");
 });
+
+test("admin: no confirmed quotation any more: today's value and profit are unknown, not zero or a loss", async ({ page }) => {
+  const pid = setup();
+  localChange(`${asAdmin} select confirm_project_budget('${pid}', get_budget_preview('${pid}')->>'token', null, '{}', gen_random_uuid());`);
+  const bid = localRead(`select id from project_cost_budgets_mf where project_id = '${pid}'`);
+  localChange(`${asAdmin} select void_quotation((select id from quotations_mf where project_id = '${pid}' and status = 'confirmed'), 'ทดสอบ');`);
+  await login(page, ADMIN);
+  await page.goto(`/projects/${pid}?tab=cost`);
+  await expect(page.getByTestId("budget-missing")).toContainText("ไม่มีใบเสนอราคาที่ยืนยันแล้ว");
+  await page.goto(`/projects/${pid}/costs/budget/${bid}`);
+  const total = (name: string) => page.getByTestId("budget-diff").locator("dl > div").filter({ has: page.getByText(name, { exact: true }) }).locator("dd");
+  await expect(total("มูลค่างาน")).toHaveText(["฿130,000.00 → —", "—"]);
+  await expect(total("ต้นทุน")).toHaveText(["฿59,000.00 → ฿59,000.00", "฿0.00"]);
+  await expect(total("กำไร")).toHaveText(["฿71,000.00 → —", "—"]);
+  await expect(page.getByTestId("budget-cards")).toContainText("฿71,000.00"); // the budget itself stays
+  await shot(page, "no-quotation");
+});

@@ -312,6 +312,10 @@ record("D8 version 1 still shows its own difference to today", kinds((await budg
   const g5 = await budget(five.id);
   record("S13 a line opened again: no difference, but not complete, in both answers", !x.diff.changed && x.is_complete === false && !g5.diff.changed && g5.is_complete === false, [x.diff, x.is_complete]);
   await expectError("S14 and it can't be confirmed", () => confirm(p.id, { note: "x" }), /ยังไม่ครบ/);
+  await rpc("void_quotation", r.id, "ทดสอบ");
+  x = await preview(p.id);
+  record("S15 no confirmed quotation any more: revenue and profit are unknown (null), the cost stays, not complete", x.diff.changed && x.is_complete === false && x.diff.new_revenue === null
+    && x.diff.new_profit === null && near(x.diff.new_total_cost, 5000) && near(x.diff.old_revenue, 180000), x.diff);
 }
 
 // --------------------------------------------------------------------------- supplier price replaced: moved, and kept with a reason

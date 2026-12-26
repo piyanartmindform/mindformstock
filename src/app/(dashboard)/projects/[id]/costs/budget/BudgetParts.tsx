@@ -77,7 +77,8 @@ export function BudgetLines({ s, keepReasons = {} }: { s: BudgetSnapshot; keepRe
 }
 
 export function BudgetChanges({ d, title, sub, incomplete }: { d: BudgetDiff; title: string; sub?: string; incomplete?: boolean }) {
-  const totals = [["มูลค่างาน", d.old_revenue, d.new_revenue ?? 0], ["ต้นทุน", d.old_total_cost, d.new_total_cost], ["กำไร", d.old_profit, d.new_profit ?? -d.new_total_cost]] as const;
+  // null: no confirmed quotation today, so neither the value nor the profit is known
+  const totals = [["มูลค่างาน", d.old_revenue, d.new_revenue], ["ต้นทุน", d.old_total_cost, d.new_total_cost], ["กำไร", d.old_profit, d.new_profit]] as const;
   const row = (key: string, kind: keyof typeof KIND, name: string, x: BudgetDiff["lines"][number] | BudgetDiff["costs"][number], detail: string) => (
     <li key={key} className="flex flex-col gap-1 px-4 py-3 text-sm sm:flex-row sm:items-start sm:justify-between sm:gap-4" data-testid="budget-change">
       <span className="flex min-w-0 items-start gap-2">
@@ -102,8 +103,8 @@ export function BudgetChanges({ d, title, sub, incomplete }: { d: BudgetDiff; ti
           {totals.map(([t, a, b]) => (
             <div key={t} className="rounded-[10px] bg-[#f7f9fb] px-3 py-2 text-sm">
               <dt className="text-xs text-muted">{t}</dt>
-              <dd className="tabular-nums text-ink">{formatBaht(a)} → {formatBaht(b)}</dd>
-              <dd className="font-semibold tabular-nums text-ink">{signed(b - a)}</dd>
+              <dd className="tabular-nums text-ink">{formatBaht(a)} → {b === null ? "—" : formatBaht(b)}</dd>
+              <dd className="font-semibold tabular-nums text-ink">{b === null ? "—" : signed(b - a)}</dd>
             </div>
           ))}
         </dl>
