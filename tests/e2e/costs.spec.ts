@@ -245,7 +245,7 @@ test("admin: a new quotation revision keeps costs on their lines, asks for a re-
   await expect(line(page, "ชุดตู้ A")).toContainText("รอทวน");
   await expect(line(page, "ชุดตู้ A")).toContainText("จำนวน 1 → 2");
   await expect(line(page, "ชุดตู้ B")).toContainText("ยังไม่มีต้นทุน");
-  await expect(page.getByText("ต้นทุนค้างจากรายการขายที่ถูกตัดออก")).toBeVisible();
+  await expect(page.getByText("ต้นทุนค้างจากรายการขายที่ถูกตัดออก (ยังนับรวม)")).toBeVisible();
   await expect(cards(page)).toContainText("฿1,500.00"); // the leftover still counts
   await noOverflow(page);
   // move the leftover to a current line
