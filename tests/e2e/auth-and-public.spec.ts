@@ -46,3 +46,16 @@ test("the public warranty page shows a change at once, not a remembered answer",
   await page.goto(`/warranty/${code}?lang=en`);
   await expect(page.getByText("Warranty active")).toBeVisible();
 });
+
+test("the public page says 'not registered' for every QR before registration, never 'no warranty'", async ({ page }) => {
+  for (const status of ["unused", "in_stock", "sold"]) {
+    const code = `MF-E2E-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    const product = status === "unused" ? "null" : "'e2e30000-0000-4000-8000-000000000001'";
+    localChange(`insert into qr_codes_mf (code, qr_number, batch_id, status, product_id) select '${code}', coalesce(max(qr_number), 0) + 1, 'E2E', '${status}', ${product} from qr_codes_mf`);
+    await page.goto(`/warranty/${code}?lang=th`);
+    await expect(page.getByRole("heading", { name: "ยังไม่ได้ลงทะเบียนประกัน" }), status).toBeVisible();
+    await page.goto(`/warranty/${code}?lang=en`);
+    await expect(page.getByRole("heading", { name: "Warranty not registered" }), status).toBeVisible();
+    await expect(page.getByText("No warranty coverage"), status).toHaveCount(0);
+  }
+});

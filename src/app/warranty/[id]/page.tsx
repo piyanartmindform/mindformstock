@@ -146,7 +146,7 @@ export default async function PublicWarrantyPage(
 
   const warrantyReference = `•••• ${item.code.slice(-4)}`;
 
-  if (item.status === "unused" || item.status === "sold") {
+  if (item.status === "unused" || item.status === "in_stock" || item.status === "sold") {
     return (
       <main lang={language} className="min-h-screen bg-slate-100">
         <BrandHeader language={language} />
