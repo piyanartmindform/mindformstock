@@ -143,6 +143,44 @@ export function lineName(l: { item_code?: string | null; description?: string })
   return l.item_code ? `${l.item_code} · ${d}` : d;
 }
 
+// what to look at, in words. Works on today's costs and on the copy kept in a budget.
+export function warningText(w: CostWarning, lines: Map<string, SalesLine>, costs: Map<string, ProjectCost>): string {
+  const l = w.line_id ? lines.get(w.line_id) : undefined;
+  const line = l ? lineName(l) : "";
+  const cost = w.cost_id ? costs.get(w.cost_id)?.description.split("\n")[0] ?? "" : "";
+  switch (w.code) {
+    case "orphan": return `${cost} — ผูกกับรายการขายที่ถูกตัดออก ยังนับเป็นต้นทุน ให้ย้ายไปรายการอื่นหรือนำออก`;
+    case "import_missing": return `${cost} — ยังไม่รวมค่านำเข้า ให้เพิ่มเป็นต้นทุนแยก แล้วแก้สถานะที่ต้นทุนนี้`;
+    case "undecided": return `${w.detail} — ยังไม่ได้เลือกว่าจะใช้ราคาไหน จึงยังไม่รวมในต้นทุน`;
+    case "superseded_price": return `${cost} — ยังใช้ราคาเดิมของ ${w.detail} ที่ถูกแทนที่แล้ว ตรวจว่ายังใช้ราคานี้ หรือนำออกแล้วเลือกจากฉบับใหม่`;
+    case "multi_supplier": return `${line} — ใช้ราคาจากหลายใบ (${w.detail}) ตรวจว่าไม่ใช่ราคาเปรียบเทียบของสิ่งเดียวกัน`;
+    case "stock_and_supplier": return `${line} — มีทั้งของจากสต็อกและจาก Supplier ตรวจว่าไม่ได้นับของชิ้นเดียวกันสองครั้ง`;
+    case "same_product": return `${w.detail} — สินค้าในสต็อกเดียวกันถูกใส่มากกว่าหนึ่งรายการ`;
+    case "transport_twice": return `${w.detail} — ราคา Supplier มีค่าขนส่งอยู่แล้ว และมีค่าขนส่งที่กรอกเองด้วย`;
+    case "labour_missing": return `${line} — ขายค่าแรงไว้ แต่ยังไม่มีต้นทุนค่าแรง`;
+    case "stock_price_changed": return `${cost} — ราคาทุนอ้างอิงในสินค้าเปลี่ยนไปหลังบันทึก ต้นทุนที่ยืนยันไว้ยังใช้ค่าเดิม`;
+    case "supplier_expired": return `${w.detail} — เลยวันยืนราคาของ Supplier แล้ว`;
+    default: return [line, cost, w.detail].filter(Boolean).join(" · ");
+  }
+}
+
+// Cost budget (Phase 3A-3): the copy an admin confirmed, and its difference to today. Both come from the database.
+export type BudgetSnapshot = Pick<Costing, "revenue" | "total_cost" | "central_cost" | "profit" | "profit_pct" | "sets" | "lines" | "costs" | "warnings">;
+type Change = { kind: "added" | "removed" | "changed"; description: string; unit: string | null; old_quantity: number | null; new_quantity: number | null; old_amount: number | null; new_amount: number | null };
+export type BudgetDiff = {
+  changed: boolean;
+  lines: (Change & { line_id: string; item_code: string | null })[];
+  costs: (Change & { cost_id: string; source_type: CostSource; supplier_name: string | null; old_doc_no: string | null; new_doc_no: string | null; moved: boolean })[];
+  old_revenue: number;
+  new_revenue: number | null;
+  old_total_cost: number;
+  new_total_cost: number;
+  old_profit: number;
+  new_profit: number | null;
+};
+export type Budget = { id: string; project_id: string; version: number; revenue: number; total_cost: number; profit: number; note: string | null; confirmed_by: string; confirmed_at: string };
+export type BudgetPreview = { snapshot: BudgetSnapshot; token: string; is_complete: boolean; latest: Budget | null; diff: BudgetDiff | null };
+
 const ZERO = BigInt(0);
 const TWO = BigInt(2);
 const roundDiv = (a: bigint, b: bigint) => (a * TWO + b) / (b * TWO); // a >= 0, b > 0, half up

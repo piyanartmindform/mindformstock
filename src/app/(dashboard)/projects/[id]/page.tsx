@@ -15,7 +15,7 @@ import {
 import { QUOTATION_STATUS_LABEL, QUOTATION_STATUS_TONE, formatBaht, type QuotationStatus } from "@/lib/quotations";
 import { SUPPLIER_QUOTE_STATUS_LABEL, SUPPLIER_QUOTE_STATUS_TONE, formatMoney, type SupplierQuoteStatus } from "@/lib/supplierQuotes";
 import { aiReadMode } from "@/lib/aiGate";
-import type { Costing } from "@/lib/costing";
+import type { BudgetPreview, Costing } from "@/lib/costing";
 import { ProjectCosts } from "./costs/ProjectCosts";
 import { ProjectDocuments, type DocRow } from "./documents/ProjectDocuments";
 import { PageHeading, StatCard, Panel, PanelHead, StatusPill, EmptyState, RowTable, Row, btnPrimary, btnSecondary, linkText } from "../ui";
@@ -117,7 +117,10 @@ export default async function ProjectDetailPage(
           .order("created_at", { ascending: false })
     : null;
   // estimated costs and profit: computed by the database, asked for only when its tab is open
-  const costRes = tab === "cost" ? await supabase.rpc("get_project_costing", { p_project_id: project.id }) : null;
+  const [costRes, budgetRes] =
+    tab === "cost"
+      ? await Promise.all([supabase.rpc("get_project_costing", { p_project_id: project.id }), supabase.rpc("get_budget_preview", { p_project_id: project.id })])
+      : [null, null];
   const supplierQuotes = (supplierRes?.data ?? []) as any[];
   const docs = (docsRes?.data ?? []) as unknown as DocRow[];
   const quotes = (quotesRes?.data ?? []) as any[];
@@ -254,6 +257,7 @@ export default async function ProjectDetailPage(
           <ProjectCosts
             projectId={project.id}
             costing={costRes.data as Costing}
+            budget={(budgetRes?.data ?? null) as BudgetPreview | null}
             recordedSupplierQuotes={supplierQuotes.filter((x) => x.status === "recorded").length}
             saved={searchParams.costSaved === "1"}
           />

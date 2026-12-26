@@ -7,8 +7,9 @@ import { createClient } from "@/lib/supabase/client";
 import { friendlyDbError } from "@/lib/projects";
 import { formatBaht, formatQty } from "@/lib/quotations";
 import { formatMoney } from "@/lib/supplierQuotes";
-import { COST_SOURCE_LABEL, LINE_STATUS, compareOptions, lineName, type Costing, type CostWarning, type ProjectCost, type SalesLine } from "@/lib/costing";
+import { COST_SOURCE_LABEL, LINE_STATUS, compareOptions, lineName, warningText, type BudgetPreview, type Costing, type ProjectCost, type SalesLine } from "@/lib/costing";
 import { EmptyState, Panel, StatCard, StatusPill, btnPrimary, btnSecondary, linkText } from "../../ui";
+import { BudgetBox } from "./budget/BudgetBox";
 
 const LINE_COLS = "md:grid-cols-[minmax(0,2.2fr)_120px_120px_120px_minmax(150px,1fr)]";
 const COST_COLS = "md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_120px_minmax(0,1.3fr)_100px]";
@@ -17,7 +18,7 @@ const control =
 const smallLink = "inline-flex min-h-[44px] items-center text-sm font-semibold text-[#1676a8] hover:underline md:min-h-8";
 
 // Estimated cost and profit of a project (admin only). Every number comes from get_project_costing; this only shows it.
-export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, saved }: { projectId: string; costing: Costing; recordedSupplierQuotes: number; saved: boolean }) {
+export function ProjectCosts({ projectId, costing: c, budget, recordedSupplierQuotes, saved }: { projectId: string; costing: Costing; budget: BudgetPreview | null; recordedSupplierQuotes: number; saved: boolean }) {
   const router = useRouter();
   const [view, setView] = useState<"line" | "cost">("line");
   const [asking, setAsking] = useState<{ kind: "check" | "remove"; id: string } | null>(null); // a reason is being typed for this row
@@ -92,6 +93,8 @@ export function ProjectCosts({ projectId, costing: c, recordedSupplierQuotes, sa
           <span className="font-semibold">ต้นทุนยังไม่ครบ</span> — กำไรที่แสดงอาจลดลงเมื่อใส่ต้นทุนที่เหลือ
         </p>
       )}
+
+      {c.line_count > 0 && <BudgetBox projectId={projectId} costing={c} budget={budget} />}
 
       {c.warnings.length > 0 && (
         <section className="rounded-[14px] border border-[#f1d9a6] bg-[#fffbf0] p-4 sm:p-5" data-testid="cost-warnings">
@@ -323,26 +326,6 @@ function costSub(x: ProjectCost): string {
   if (x.import_cost === "included") parts.push("รวมค่านำเข้า");
   if (x.note) parts.push(x.note);
   return parts.filter(Boolean).join(" · ");
-}
-
-function warningText(w: CostWarning, lines: Map<string, SalesLine>, costs: Map<string, ProjectCost>): string {
-  const l = w.line_id ? lines.get(w.line_id) : undefined;
-  const line = l ? lineName(l) : "";
-  const cost = w.cost_id ? costs.get(w.cost_id)?.description.split("\n")[0] ?? "" : "";
-  switch (w.code) {
-    case "orphan": return `${cost} — ผูกกับรายการขายที่ถูกตัดออก ยังนับเป็นต้นทุน ให้ย้ายไปรายการอื่นหรือนำออก`;
-    case "import_missing": return `${cost} — ยังไม่รวมค่านำเข้า ให้เพิ่มเป็นต้นทุนแยก แล้วแก้สถานะที่ต้นทุนนี้`;
-    case "undecided": return `${w.detail} — ยังไม่ได้เลือกว่าจะใช้ราคาไหน จึงยังไม่รวมในต้นทุน`;
-    case "superseded_price": return `${cost} — ยังใช้ราคาเดิมของ ${w.detail} ที่ถูกแทนที่แล้ว ตรวจว่ายังใช้ราคานี้ หรือนำออกแล้วเลือกจากฉบับใหม่`;
-    case "multi_supplier": return `${line} — ใช้ราคาจากหลายใบ (${w.detail}) ตรวจว่าไม่ใช่ราคาเปรียบเทียบของสิ่งเดียวกัน`;
-    case "stock_and_supplier": return `${line} — มีทั้งของจากสต็อกและจาก Supplier ตรวจว่าไม่ได้นับของชิ้นเดียวกันสองครั้ง`;
-    case "same_product": return `${w.detail} — สินค้าในสต็อกเดียวกันถูกใส่มากกว่าหนึ่งรายการ`;
-    case "transport_twice": return `${w.detail} — ราคา Supplier มีค่าขนส่งอยู่แล้ว และมีค่าขนส่งที่กรอกเองด้วย`;
-    case "labour_missing": return `${line} — ขายค่าแรงไว้ แต่ยังไม่มีต้นทุนค่าแรง`;
-    case "stock_price_changed": return `${cost} — ราคาทุนอ้างอิงในสินค้าเปลี่ยนไปหลังบันทึก ต้นทุนที่ยืนยันไว้ยังใช้ค่าเดิม`;
-    case "supplier_expired": return `${w.detail} — เลยวันยืนราคาของ Supplier แล้ว`;
-    default: return [line, cost, w.detail].filter(Boolean).join(" · ");
-  }
 }
 
 function Head({ cols, cells, right }: { cols: string; cells: string[]; right: number[] }) {
