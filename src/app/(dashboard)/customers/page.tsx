@@ -41,11 +41,12 @@ const COLS =
 const field =
   "h-12 rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
 
-export default async function CustomersPage({
-  searchParams,
-}: {
-  searchParams: { q?: string; type?: string; sort?: string; page?: string };
-}) {
+export default async function CustomersPage(
+  props: {
+    searchParams: Promise<{ q?: string; type?: string; sort?: string; page?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const q = (searchParams.q ?? "").trim();
   const type = isCustomerType(searchParams.type) ? searchParams.type : "";
   const sort: Sort = SORTS.some(([k]) => k === searchParams.sort) ? (searchParams.sort as Sort) : "name";

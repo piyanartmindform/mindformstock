@@ -1,6 +1,6 @@
 // Product cost price is admin-only: not on screen, not in the page data, not through the API. LOCAL Supabase + invented data only.
-import { test, expect, type Page } from "@playwright/test";
-import { ADMIN, PASSWORD, STAFF, login } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { ADMIN, PASSWORD, STAFF, login, test } from "./helpers";
 import { localChange, localRead } from "./localDb";
 
 const CATEGORY = "e2e10000-0000-4000-8000-000000000001";

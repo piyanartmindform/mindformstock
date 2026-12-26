@@ -131,13 +131,14 @@ function InfoRow({ label, value, valueClassName = "text-gray-900" }: { label: st
   );
 }
 
-export default async function PublicWarrantyPage({
-  params,
-  searchParams,
-}: {
-  params: { id: string };
-  searchParams?: { lang?: string };
-}) {
+export default async function PublicWarrantyPage(
+  props: {
+    params: Promise<{ id: string }>;
+    searchParams?: Promise<{ lang?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const language: Language = searchParams?.lang === "en" ? "en" : "th";
   const copy = COPY[language];
   const item = await getQRCode(params.id);

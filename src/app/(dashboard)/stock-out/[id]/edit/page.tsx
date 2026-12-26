@@ -13,7 +13,8 @@ async function getData(id: string) {
   return data;
 }
 
-export default async function EditStockOutPage({ params }: { params: { id: string } }) {
+export default async function EditStockOutPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const item = await getData(params.id);
   if (!item) notFound();
 

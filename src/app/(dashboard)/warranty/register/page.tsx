@@ -41,11 +41,12 @@ async function getExpectedProgress(id?: string) {
   };
 }
 
-export default async function RegisterWarrantyPage({
-  searchParams,
-}: {
-  searchParams: { expected?: string; product?: string; customer?: string; project?: string };
-}) {
+export default async function RegisterWarrantyPage(
+  props: {
+    searchParams: Promise<{ expected?: string; product?: string; customer?: string; project?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const [products, progress] = await Promise.all([
     getProducts(),
     getExpectedProgress(searchParams.expected),

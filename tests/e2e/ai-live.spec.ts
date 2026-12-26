@@ -1,9 +1,9 @@
 // UI + API tests for Phase 2D (real reader) against a FAKE OpenAI on this machine (tests/e2e/fakeOpenAI.ts).
 // LOCAL Supabase + invented files and invented reader results only. No real AI call, no cost: the dev server always
 // uses a fake key and OPENAI_BASE_URL=http://127.0.0.1:3199/v1 (scripts/local-test/dev-local.mjs).
-import { test, expect, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { ADMIN, STAFF, login } from "./helpers";
+import { ADMIN, STAFF, alertText, login, test } from "./helpers";
 import { assertLocalTestDb, localChange, localRead } from "./localDb";
 import { okReply, startFakeOpenAI, usage, type FakeOpenAI } from "./fakeOpenAI";
 
@@ -184,7 +184,7 @@ test("admin: switch AI on -> confirm sending -> read (fake OpenAI) -> correct a 
   await expect(readButton(page)).toBeVisible();
   fake.queue.push({ status: 429, body: { error: { message: "LEAK Rate limit reached for org-123" } } });
   await confirmAndRead(page);
-  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toContainText("วงเงินหมด", { timeout: 30_000 });
+  await expect(alertText(page)).toContainText("วงเงินหมด", { timeout: 30_000 });
   expect(fake.requests.length).toBe(callsBefore + 1);
   const [doc2] = await rest<any[]>(`project_documents_mf?project_id=eq.${pid2}&select=id`);
   const reads = await rest<any[]>(`document_extractions_mf?document_id=eq.${doc2.id}&method=eq.ai&select=status,est_cost_usd,error&order=created_at`);
@@ -196,7 +196,7 @@ test("admin: switch AI on -> confirm sending -> read (fake OpenAI) -> correct a 
   await page.reload(); // a new visit = a new request id
   fake.queue.push({ status: 503, body: { error: { message: "LEAK upstream failure sk-proj-abc" } } });
   await confirmAndRead(page);
-  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toContainText("HTTP 503", { timeout: 30_000 });
+  await expect(alertText(page)).toContainText("HTTP 503", { timeout: 30_000 });
   await expect(page.locator("body")).not.toContainText("LEAK");
   expect(fake.requests.length).toBe(callsBefore + 2);
   const failed = await rest<any[]>(`document_extractions_mf?document_id=eq.${doc2.id}&status=eq.failed&select=request_id,est_cost_usd,error&order=created_at`);
@@ -242,7 +242,7 @@ test("unknown PDF page count -> stopped before anything is reserved or sent; a r
     const [drawing] = await rest<any[]>(`project_documents_mf?project_id=eq.${pid}&file_name=eq.drawing.pdf&select=id`);
     await page.goto(`/projects/${pid}/documents/${drawing.id}/import`);
     await expect(page.getByTestId("ai-pages")).toHaveText("ตรวจไม่ได้");
-    await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toContainText("ตรวจจำนวนหน้าของ PDF นี้ไม่ได้");
+    await expect(alertText(page)).toContainText("ตรวจจำนวนหน้าของ PDF นี้ไม่ได้");
     await expect(readButton(page)).toBeDisabled();
     const calls = fake.requests.length;
     const unknown = await page.request.post("/api/documents/extract", { data: live({ document_id: drawing.id, request_id: crypto.randomUUID() }) });
@@ -257,7 +257,7 @@ test("unknown PDF page count -> stopped before anything is reserved or sent; a r
     const [doc] = await rest<any[]>(`project_documents_mf?project_id=eq.${pid}&file_name=eq.supplier-quote-3pages.pdf&select=id`);
     localChange(`update public.runtime_settings_mf set ai_monthly_budget_usd = ${(spent + 0.05).toFixed(4)}`);
     await page.goto(`/projects/${pid}/documents/${doc.id}/import`);
-    await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toContainText("งบ AI เดือนนี้เหลือไม่พอสำหรับไฟล์นี้");
+    await expect(alertText(page)).toContainText("งบ AI เดือนนี้เหลือไม่พอสำหรับไฟล์นี้");
     await expect(readButton(page)).toBeDisabled();
     const res = await page.request.post("/api/documents/extract", { data: live({ document_id: doc.id, request_id: crypto.randomUUID() }) });
     expect(res.status()).toBe(400);

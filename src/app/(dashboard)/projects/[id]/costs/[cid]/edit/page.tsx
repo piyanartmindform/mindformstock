@@ -9,7 +9,8 @@ import { CostForm, type CostProduct, type SupplierItem } from "../../CostForm";
 
 export const dynamic = "force-dynamic";
 
-export default async function EditCostPage({ params }: { params: { id: string; cid: string } }) {
+export default async function EditCostPage(props: { params: Promise<{ id: string; cid: string }> }) {
+  const params = await props.params;
   if ((await getCurrentUserRole()) !== "admin") redirect(`/projects/${params.id}`);
 
   const supabase = createClient();

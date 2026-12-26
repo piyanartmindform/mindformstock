@@ -24,13 +24,14 @@ const TOTAL_NAME = { subtotal: "ยอดก่อน VAT", vat: "VAT", total: "
 
 // One supplier price (a cost). Admin only, also enforced by RLS. Shown in the quoted currency; never part of the
 // project's sales value.
-export default async function SupplierQuotePage({
-  params,
-  searchParams,
-}: {
-  params: { id: string; sid: string };
-  searchParams: { imported?: string; recorded?: string; voided?: string };
-}) {
+export default async function SupplierQuotePage(
+  props: {
+    params: Promise<{ id: string; sid: string }>;
+    searchParams: Promise<{ imported?: string; recorded?: string; voided?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect(`/projects/${params.id}`);
 

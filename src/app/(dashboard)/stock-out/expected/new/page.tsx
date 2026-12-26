@@ -13,11 +13,12 @@ async function getProducts() {
   return (data ?? []) as any;
 }
 
-export default async function NewExpectedOutPage({
-  searchParams,
-}: {
-  searchParams: { customer?: string; project?: string; projectId?: string };
-}) {
+export default async function NewExpectedOutPage(
+  props: {
+    searchParams: Promise<{ customer?: string; project?: string; projectId?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect("/stock-out/expected");
 

@@ -49,7 +49,11 @@ function backLink(projectId: string, from?: string): { href: string; label: stri
   return { href: `/projects/${projectId}?tab=documents`, label: "← กลับไปที่เอกสารของโปรเจกต์" };
 }
 
-export default async function DocumentReviewPage({ params, searchParams }: { params: { id: string; docId: string }; searchParams: { from?: string } }) {
+export default async function DocumentReviewPage(
+  props: { params: Promise<{ id: string; docId: string }>; searchParams: Promise<{ from?: string }> }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect(`/projects/${params.id}`);
   const back = backLink(params.id, searchParams.from);

@@ -2,8 +2,8 @@
 //   DN-TEST-0001  ลูกค้าทดสอบ A, linked to P1 "งานทดสอบ ชั้น 1"           line: โต๊ะทดสอบ P1 ×1
 //   DN-TEST-0002  ลูกค้าทดสอบ A, legacy text "งานทดสอบ ชั้น 1" (no link)  line: ตู้ทดสอบ เดิม ×1
 //   DN-TEST-0003  ลูกค้าทดสอบ B, linked to P3 "งานทดสอบ ชั้น 1" (same name, other customer)  line: เก้าอี้ทดสอบ P2 ×2
-import { test, expect } from "@playwright/test";
-import { ADMIN, login } from "./helpers";
+import { expect } from "@playwright/test";
+import { ADMIN, login, test } from "./helpers";
 
 const ROUNDS = [
   { id: "e2e70000-0000-4000-8000-000000000001", doc: "DN-TEST-0001", customer: "ลูกค้าทดสอบ A", address: "ที่อยู่ทดสอบ A", item: "โต๊ะทดสอบ P1", notItems: ["ตู้ทดสอบ เดิม", "เก้าอี้ทดสอบ P2"] },

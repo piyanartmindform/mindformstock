@@ -1,6 +1,6 @@
 // UI regression tests for Projects Phase 1 (review rounds 1-2). LOCAL Supabase + fake seed data only.
-import { test, expect } from "@playwright/test";
-import { ADMIN, STAFF, login } from "./helpers";
+import { expect } from "@playwright/test";
+import { ADMIN, STAFF, login, test } from "./helpers";
 
 const ID = {
   customerB: "e2e20000-0000-4000-8000-000000000002",

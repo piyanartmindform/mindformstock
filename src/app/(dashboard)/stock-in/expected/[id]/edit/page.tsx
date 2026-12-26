@@ -13,7 +13,8 @@ async function getExpected(id: string) {
   return data;
 }
 
-export default async function EditExpectedPage({ params }: { params: { id: string } }) {
+export default async function EditExpectedPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect("/stock-in/expected");
 

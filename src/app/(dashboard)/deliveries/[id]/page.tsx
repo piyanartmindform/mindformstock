@@ -19,7 +19,8 @@ import { AddStockItem, type AvailableItem } from "./AddStockItem";
 import { ITEM_SELECT, applyItemOrder, getCustomerLines, getItemOrder, getItemPhotoUrls, isCustom, itemName, itemUnit, productImage } from "@/lib/deliveryItems";
 import { CustomerItemsEditor } from "./CustomerItemsEditor";
 
-export default async function DeliveryDetailPage({ params }: { params: { id: string } }) {
+export default async function DeliveryDetailPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const supabase = createClient();
   const [role, { data: delivery }] = await Promise.all([
     getCurrentUserRole(),

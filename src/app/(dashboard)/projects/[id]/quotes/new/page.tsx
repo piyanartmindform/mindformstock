@@ -7,7 +7,8 @@ import { QuotationForm } from "../QuotationForm";
 
 export const dynamic = "force-dynamic";
 
-export default async function NewQuotationPage({ params }: { params: { id: string } }) {
+export default async function NewQuotationPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect(`/projects/${params.id}`);
 

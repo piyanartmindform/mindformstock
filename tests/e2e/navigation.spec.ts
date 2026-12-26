@@ -1,6 +1,6 @@
 // Navigation (grouped Sidebar / BurgerMenu from the shared config). LOCAL Supabase + fake accounts only.
-import { test, expect, type Page, type Locator } from "@playwright/test";
-import { ADMIN, STAFF, login } from "./helpers";
+import { expect, type Page, type Locator } from "@playwright/test";
+import { ADMIN, STAFF, login, test } from "./helpers";
 
 const GROUPS = ["งานขายและโปรเจกต์", "สินค้าและสต็อก", "การส่งมอบงาน", "QR และการรับประกัน", "รายงาน"];
 const desktop = () => test.skip(test.info().project.name !== "desktop", "desktop sidebar");

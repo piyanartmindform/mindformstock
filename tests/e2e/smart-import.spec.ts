@@ -1,7 +1,7 @@
 // UI + API tests for Smart Import. LOCAL Supabase + FAKE files (tests/fixtures/documents, made by
 // tests/fixtures/make-smart-fixtures.py) only. Each test uses a fresh project, so re-runs don't interfere.
-import { test, expect, type Page } from "@playwright/test";
-import { ADMIN, PASSWORD, login } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { ADMIN, PASSWORD, login, test } from "./helpers";
 
 const CUSTOMER_A = "e2e20000-0000-4000-8000-000000000001";
 const FIX = "tests/fixtures/documents";

@@ -1,7 +1,7 @@
 // UI tests for Phase 1.5 customer management. LOCAL Supabase + fake seed data only (supabase/local/seed.sql).
 // Every customer a test creates starts with "ลูกค้าทดสอบ" so the local reset script still accepts the database.
-import { test, expect, type Page } from "@playwright/test";
-import { ADMIN, STAFF, login } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { ADMIN, STAFF, login, test } from "./helpers";
 
 const A = "ลูกค้าทดสอบ A";
 const C = "ลูกค้าทดสอบ C บุคคล";

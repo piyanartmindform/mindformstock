@@ -14,11 +14,12 @@ async function getCodes(batchId: string) {
   return data ?? [];
 }
 
-export default async function PrintPage({
-  searchParams,
-}: {
-  searchParams: { batch?: string };
-}) {
+export default async function PrintPage(
+  props: {
+    searchParams: Promise<{ batch?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const batchId = searchParams.batch;
   if (!batchId) return <div className="p-8 text-gray-500">ไม่พบ batch</div>;
 

@@ -23,13 +23,14 @@ export const dynamic = "force-dynamic";
 
 const ITEM_COLS = "md:grid-cols-[minmax(0,2.4fr)_minmax(0,1fr)_90px_120px_100px_130px]";
 
-export default async function QuotationPage({
-  params,
-  searchParams,
-}: {
-  params: { id: string; qid: string };
-  searchParams: { saved?: string; confirmed?: string; voided?: string; imported?: string };
-}) {
+export default async function QuotationPage(
+  props: {
+    params: Promise<{ id: string; qid: string }>;
+    searchParams: Promise<{ saved?: string; confirmed?: string; voided?: string; imported?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   // quotations and prices are admin-only (also enforced by RLS: non-admins read no rows)
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect(`/projects/${params.id}`);

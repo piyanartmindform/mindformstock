@@ -31,11 +31,12 @@ async function getOpenExpectedCount() {
   return count ?? 0;
 }
 
-export default async function NewStockInPage({
-  searchParams,
-}: {
-  searchParams: { product?: string; expected?: string };
-}) {
+export default async function NewStockInPage(
+  props: {
+    searchParams: Promise<{ product?: string; expected?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const [products, openExpectedCount] = await Promise.all([getProducts(), getOpenExpectedCount()]);
   const expected = searchParams.expected ? await getExpected(searchParams.expected) : null;
 

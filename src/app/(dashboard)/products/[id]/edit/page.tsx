@@ -15,7 +15,8 @@ async function getData(id: string) {
   return { product: { ...productRes.data, cost_thb: costs.get(id) ?? null }, categories: categoriesRes.data ?? [] };
 }
 
-export default async function EditProductPage({ params }: { params: { id: string } }) {
+export default async function EditProductPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect(`/products/${params.id}`);
 

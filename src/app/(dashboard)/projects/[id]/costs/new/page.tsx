@@ -9,7 +9,11 @@ import { CostForm, type SupplierItem } from "../CostForm";
 
 export const dynamic = "force-dynamic";
 
-export default async function NewCostPage({ params, searchParams }: { params: { id: string }; searchParams: { source?: string; line?: string } }) {
+export default async function NewCostPage(
+  props: { params: Promise<{ id: string }>; searchParams: Promise<{ source?: string; line?: string }> }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   // costs are admin-only (also enforced by the database functions and RLS)
   if ((await getCurrentUserRole()) !== "admin") redirect(`/projects/${params.id}`);
   const source: CostSource = COST_SOURCES.includes(searchParams.source as CostSource) ? (searchParams.source as CostSource) : "supplier";

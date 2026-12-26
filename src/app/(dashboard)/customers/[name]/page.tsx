@@ -40,13 +40,14 @@ const SALE_COLS = "md:grid-cols-[minmax(0,2fr)_minmax(0,1.4fr)_minmax(0,0.8fr)_m
 const DELIVERY_COLS = "md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.5fr)_minmax(130px,1fr)_minmax(0,1fr)_minmax(0,1fr)_56px]";
 const WARRANTY_COLS = "md:grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)_minmax(0,1.4fr)_minmax(110px,1fr)_56px]";
 
-export default async function CustomerDetailPage({
-  params,
-  searchParams,
-}: {
-  params: { name: string };
-  searchParams: { tab?: string };
-}) {
+export default async function CustomerDetailPage(
+  props: {
+    params: Promise<{ name: string }>;
+    searchParams: Promise<{ tab?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const customerName = decodeURIComponent(params.name);
   const tab: Tab = TABS.some(([k]) => k === searchParams.tab) ? (searchParams.tab as Tab) : "overview";
   const base = `/customers/${encodeURIComponent(customerName)}`;

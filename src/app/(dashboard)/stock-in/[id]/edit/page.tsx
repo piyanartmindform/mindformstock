@@ -23,7 +23,8 @@ async function getLinkedCodes(id: string) {
   return data?.map((r) => r.code) ?? [];
 }
 
-export default async function EditStockInPage({ params }: { params: { id: string } }) {
+export default async function EditStockInPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const item = await getData(params.id);
   if (!item) notFound();
   const linkedCodes = await getLinkedCodes(params.id);
