@@ -9,7 +9,8 @@ import { ReplaceForm, type NewItem } from "./ReplaceForm";
 export const dynamic = "force-dynamic";
 
 // A newer price of the same supplier takes over: which new line does each cost move to? Admin only (also in the database).
-export default async function ReplaceSupplierQuotePage({ params }: { params: { id: string; sid: string } }) {
+export default async function ReplaceSupplierQuotePage(props: { params: Promise<{ id: string; sid: string }> }) {
+  const params = await props.params;
   if ((await getCurrentUserRole()) !== "admin") redirect(`/projects/${params.id}`);
   const supabase = createClient();
   const href = `/projects/${params.id}/supplier-quotes/${params.sid}`;

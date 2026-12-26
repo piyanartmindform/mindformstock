@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { getActiveProductsWithCost } from "@/lib/queries/products";
 
 export interface CostRow {
   id: string;
@@ -17,21 +17,16 @@ export interface CostGroup {
 }
 
 export async function getCostReport() {
-  const supabase = createClient();
-  const { data } = await supabase
-    .from("products_mf")
-    .select("id, name, model, unit, current_stock, cost_thb, categories_mf(name)")
-    .eq("is_active", true)
-    .order("name");
+  const products = await getActiveProductsWithCost();
 
   const groups = new Map<string, CostGroup>();
   let totalValue = 0;
   let totalUnits = 0;
   const missing: CostRow[] = [];
 
-  for (const p of (data ?? []) as any[]) {
+  for (const p of products) {
     const stock = Number(p.current_stock) || 0;
-    const cost = p.cost_thb == null ? null : Number(p.cost_thb);
+    const cost = p.cost_thb;
     if (cost == null && stock <= 0) continue; // nothing to report
 
     const row: CostRow = {

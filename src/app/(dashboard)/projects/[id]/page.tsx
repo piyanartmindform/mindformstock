@@ -36,13 +36,14 @@ type Tab = (typeof TABS)[number][0];
 
 const DONE_DELIVERY: DeliveryStatus[] = ["delivered", "billed"];
 
-export default async function ProjectDetailPage({
-  params,
-  searchParams,
-}: {
-  params: { id: string };
-  searchParams: { saved?: string; tab?: string; costSaved?: string };
-}) {
+export default async function ProjectDetailPage(
+  props: {
+    params: Promise<{ id: string }>;
+    searchParams: Promise<{ saved?: string; tab?: string; costSaved?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const supabase = createClient();
   const [role, { data: project, error }] = await Promise.all([
     getCurrentUserRole(),

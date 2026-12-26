@@ -7,7 +7,8 @@ import { PageHeading, Panel, linkText } from "../ui";
 
 export const dynamic = "force-dynamic";
 
-export default async function NewProjectPage({ searchParams }: { searchParams: { customer?: string } }) {
+export default async function NewProjectPage(props: { searchParams: Promise<{ customer?: string }> }) {
+  const searchParams = await props.searchParams;
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect("/projects");
 

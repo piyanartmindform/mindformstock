@@ -2,7 +2,7 @@
 
 Level 3 (migration). Nothing here has been run on Production. Every step needs the owner's explicit approval.
 
-Migration `20261226000000_cost_compare.sql`; rollback `supabase/rollback/20261226000000_cost_compare_rollback.sql`.
+Migration `20261229000000_cost_compare.sql`; rollback `supabase/rollback/20261229000000_cost_compare_rollback.sql`.
 
 ## Order: migration first, then the app
 

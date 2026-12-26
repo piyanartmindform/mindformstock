@@ -16,7 +16,7 @@ const read = (p) => readFileSync(new URL(p, root), "utf8");
 const PREVIOUS = ["20261219000000_projects_phase1", "20261220000000_quotations_phase2a", "20261221000000_documents_phase2b",
   "20261222000000_documents_phase2c", "20261223000000_smart_import", "20261224000000_ai_reading"].map((m) => read(`migrations/${m}.sql`));
 // WITH_3A2=1: the same expectations with Phase 3A-2 applied on top (nothing of 3A-1 may change)
-const later = (dir, file) => (process.env.WITH_3A2 ? read(`${dir}/20261226000000_cost_compare${file}.sql`) : "");
+const later = (dir, file) => (process.env.WITH_3A2 ? read(`${dir}/20261229000000_cost_compare${file}.sql`) : "");
 const MIGRATION = read("migrations/20261225000000_cost_mapping.sql") + later("migrations", "");
 const ROLLBACK = later("rollback", "_rollback") + read("rollback/20261225000000_cost_mapping_rollback.sql");
 const STORAGE_STUB = `

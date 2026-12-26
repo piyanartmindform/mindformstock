@@ -6,7 +6,8 @@ import { formatDate } from "@/lib/utils";
 import { DELIVERY_STATUSES, STATUS_BADGE, STATUS_LABEL, type DeliveryStatus } from "@/lib/deliveries";
 import { StatusFilter } from "./StatusFilter";
 
-export default async function DeliveriesPage({ searchParams }: { searchParams: { status?: string } }) {
+export default async function DeliveriesPage(props: { searchParams: Promise<{ status?: string }> }) {
+  const searchParams = await props.searchParams;
   const status = DELIVERY_STATUSES.includes(searchParams.status as DeliveryStatus) ? searchParams.status : "";
   const supabase = createClient();
   let query = supabase

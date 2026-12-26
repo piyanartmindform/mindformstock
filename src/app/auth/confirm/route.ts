@@ -6,10 +6,12 @@ export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
   const token_hash = searchParams.get("token_hash");
   const type = searchParams.get("type") as "magiclink" | "recovery" | "email" | null;
-  const next = searchParams.get("next") ?? "/";
+  // only back into this app: a sign-in link must not be able to send the user to another site
+  const wanted = searchParams.get("next") ?? "/";
+  const next = URL.canParse(wanted, request.url) && new URL(wanted, request.url).origin === new URL(request.url).origin ? wanted : "/";
 
   if (token_hash && type) {
-    const cookieStore = cookies();
+    const cookieStore = await cookies();
     const supabase = createServerClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,

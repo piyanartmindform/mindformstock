@@ -8,7 +8,9 @@ import { CompareSetForm } from "../CompareSetForm";
 
 export const dynamic = "force-dynamic";
 
-export default async function NewComparePage({ params, searchParams }: { params: { id: string }; searchParams: { line?: string } }) {
+export default async function NewComparePage(props: { params: Promise<{ id: string }>; searchParams: Promise<{ line?: string }> }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   if ((await getCurrentUserRole()) !== "admin") redirect(`/projects/${params.id}`);
   const { data, error } = await createClient().rpc("get_project_costing", { p_project_id: params.id });
   if (error) throw new Error("โหลดต้นทุนไม่สำเร็จ");

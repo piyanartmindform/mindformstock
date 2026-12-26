@@ -25,7 +25,8 @@ async function getStockIn(id: string) {
   return { ...data, creatorName };
 }
 
-export default async function StockInDetailPage({ params }: { params: { id: string } }) {
+export default async function StockInDetailPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const item = await getStockIn(params.id);
   if (!item) notFound();
 

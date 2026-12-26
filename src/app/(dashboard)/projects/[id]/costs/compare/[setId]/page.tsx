@@ -9,7 +9,8 @@ import { CompareOptions } from "./CompareOptions";
 export const dynamic = "force-dynamic";
 
 // One price comparison: a card per option, and what the whole project earns with each. Admin only (also in the database).
-export default async function ComparePage({ params }: { params: { id: string; setId: string } }) {
+export default async function ComparePage(props: { params: Promise<{ id: string; setId: string }> }) {
+  const params = await props.params;
   if ((await getCurrentUserRole()) !== "admin") redirect(`/projects/${params.id}`);
   const { data, error } = await createClient().rpc("get_project_costing", { p_project_id: params.id });
   if (error) throw new Error("โหลดต้นทุนไม่สำเร็จ");

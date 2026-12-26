@@ -4,11 +4,12 @@ import { getCurrentUserRole } from "@/lib/auth";
 import Link from "next/link";
 import { NewDeliveryForm } from "./NewDeliveryForm";
 
-export default async function NewDeliveryPage({
-  searchParams,
-}: {
-  searchParams: { customer?: string; project?: string; projectId?: string };
-}) {
+export default async function NewDeliveryPage(
+  props: {
+    searchParams: Promise<{ customer?: string; project?: string; projectId?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect("/deliveries");
 

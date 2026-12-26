@@ -13,7 +13,8 @@ async function getWarrantyItem(id: string) {
   return data;
 }
 
-export default async function PrintWarrantyPage({ params }: { params: { id: string } }) {
+export default async function PrintWarrantyPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const item = await getWarrantyItem(params.id);
   if (!item) notFound();
 

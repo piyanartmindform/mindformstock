@@ -1,8 +1,8 @@
 // UI + API tests for Documents Phase 2C (AI OFF, mock reader only). LOCAL Supabase + fake files only.
 // The local dev server runs with MF_AI_MODE=mock (scripts/local-test/dev-local.mjs); no AI provider is called.
 // Writing tests use a fresh project each run.
-import { test, expect, type Page } from "@playwright/test";
-import { ADMIN, STAFF, PASSWORD, login } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { ADMIN, STAFF, PASSWORD, alertText, login, test } from "./helpers";
 import { assertLocalTestDb, guardSelfTest, isLocalDockerEndpoint, isLocalBinding, localRead, withAiMode, withoutSelect } from "./localDb";
 
 const CUSTOMER_A = "e2e20000-0000-4000-8000-000000000001";
@@ -76,7 +76,7 @@ test("admin: supplier CSV -> supplier price in USD, recorded then voided; never 
 
   const submit = page.getByRole("button", { name: "บันทึกราคา Supplier (ฉบับร่าง) 3 รายการ" });
   await submit.click();
-  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText("กรุณากรอกชื่อ Supplier");
+  await expect(alertText(page)).toHaveText("กรุณากรอกชื่อ Supplier");
   expect(await rest<any[]>(`supplier_quotes_mf?project_id=eq.${pid}&select=id`)).toHaveLength(0);
 
   await page.getByLabel("ชื่อ Supplier *").fill("Supplier ทดสอบ E2E");
@@ -114,7 +114,7 @@ test("admin: supplier CSV -> supplier price in USD, recorded then voided; never 
   await page.goto(`/projects/${pid}/supplier-quotes/${sid}`);
   await page.getByRole("button", { name: "ยกเลิกราคานี้" }).click();
   await page.getByRole("button", { name: "ยืนยันการยกเลิก" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText("กรุณาระบุเหตุผลในการยกเลิก");
+  await expect(alertText(page)).toHaveText("กรุณาระบุเหตุผลในการยกเลิก");
   await page.getByLabel("เหตุผลในการยกเลิก *").fill("Supplier ส่งราคาใหม่");
   await page.getByRole("button", { name: "ยืนยันการยกเลิก" }).click();
   await expect(page.getByText("✓ ยกเลิกราคานี้แล้ว")).toBeVisible();

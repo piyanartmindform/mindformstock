@@ -1,7 +1,7 @@
 // UI tests for Phase 3A-2 (price comparison, replacing a supplier price, effect of a sales revision).
 // LOCAL Supabase + invented data only. Each run makes its own project, so re-runs don't interfere.
-import { test, expect, type Page } from "@playwright/test";
-import { ADMIN, STAFF, login } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { ADMIN, STAFF, login, test } from "./helpers";
 import { localChange, localRead } from "./localDb";
 
 const CUSTOMER_A = "e2e20000-0000-4000-8000-000000000001";

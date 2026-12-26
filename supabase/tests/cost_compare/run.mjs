@@ -10,8 +10,8 @@ const root = new URL("../../", import.meta.url);
 const read = (p) => readFileSync(new URL(p, root), "utf8");
 const PREVIOUS = ["20261219000000_projects_phase1", "20261220000000_quotations_phase2a", "20261221000000_documents_phase2b", "20261222000000_documents_phase2c",
   "20261223000000_smart_import", "20261224000000_ai_reading", "20261225000000_cost_mapping"].map((m) => read(`migrations/${m}.sql`));
-const MIGRATION = read("migrations/20261226000000_cost_compare.sql");
-const ROLLBACK = read("rollback/20261226000000_cost_compare_rollback.sql");
+const MIGRATION = read("migrations/20261229000000_cost_compare.sql");
+const ROLLBACK = read("rollback/20261229000000_cost_compare_rollback.sql");
 const STORAGE_STUB = `
 create schema storage;
 grant usage on schema storage to anon, authenticated, service_role;

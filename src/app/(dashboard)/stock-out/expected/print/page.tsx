@@ -42,11 +42,12 @@ async function getPrinterName() {
   return data?.full_name ?? null;
 }
 
-export default async function PrintExpectedOutPage({
-  searchParams,
-}: {
-  searchParams: { customer?: string; project?: string; projectId?: string };
-}) {
+export default async function PrintExpectedOutPage(
+  props: {
+    searchParams: Promise<{ customer?: string; project?: string; projectId?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const customer = searchParams.customer;
   if (!customer) notFound();
   const projectId = searchParams.projectId || null;

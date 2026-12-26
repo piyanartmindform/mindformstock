@@ -15,11 +15,12 @@ function ProductThumb({ src, alt }: { src?: string | null; alt: string }) {
   );
 }
 
-export default async function ReportsPage({
-  searchParams,
-}: {
-  searchParams: { from?: string; to?: string };
-}) {
+export default async function ReportsPage(
+  props: {
+    searchParams: Promise<{ from?: string; to?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const [{ stockIn, stockOut, warranty }, role] = await Promise.all([
     getReportData(searchParams.from, searchParams.to),
     getCurrentUserRole(),

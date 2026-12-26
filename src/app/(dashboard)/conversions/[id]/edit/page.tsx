@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { NewConversionForm, type ConversionInitial } from "../../new/NewConversionForm";
 
-export default async function EditConversionPage({ params }: { params: { id: string } }) {
+export default async function EditConversionPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const supabase = createClient();
   const [{ data: conv }, { data: products }] = await Promise.all([
     supabase

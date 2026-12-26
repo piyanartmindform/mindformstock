@@ -14,11 +14,12 @@ const theadClass = "bg-slate-50";
 const trHeadClass = "border-b border-slate-200 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500";
 const rowClass = "border-b border-slate-100 align-top last:border-b-0";
 
-export default async function ReportsPrintPage({
-  searchParams,
-}: {
-  searchParams: { from?: string; to?: string };
-}) {
+export default async function ReportsPrintPage(
+  props: {
+    searchParams: Promise<{ from?: string; to?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const from = searchParams.from || todayStr();
   const to = searchParams.to || from;
   const { stockIn, stockOut, warranty } = await getReportData(from, to);

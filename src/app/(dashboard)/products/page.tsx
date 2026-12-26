@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
 import { getCurrentUserRole } from "@/lib/auth";
+import { PRODUCT_COLUMNS } from "@/lib/queries/products";
 import { ProductList } from "./ProductList";
 
 async function getData() {
@@ -8,7 +9,7 @@ async function getData() {
   const [productsRes, categoriesRes] = await Promise.all([
     supabase
       .from("products_mf")
-      .select("*, categories_mf(name)")
+      .select(`${PRODUCT_COLUMNS}, categories_mf(name)`)
       .eq("is_active", true)
       .order("name"),
     supabase.from("categories_mf").select("id, name").order("sort_order"),

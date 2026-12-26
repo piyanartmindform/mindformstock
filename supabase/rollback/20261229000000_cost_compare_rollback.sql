@@ -1,4 +1,4 @@
--- Rollback for 20261226000000_cost_compare.sql
+-- Rollback for 20261229000000_cost_compare.sql
 -- SAFE ONLY while no comparison set was made and no supplier price replacement was imported (else it aborts: revert the app
 -- instead and keep the tables). Costs saved by Phase 3A-1 are kept. Restores the previous function versions verbatim.
 

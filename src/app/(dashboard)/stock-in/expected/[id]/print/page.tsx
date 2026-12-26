@@ -26,7 +26,8 @@ async function getPrinterName() {
   return data?.full_name ?? null;
 }
 
-export default async function PrintExpectedInPage({ params }: { params: { id: string } }) {
+export default async function PrintExpectedInPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const [item, printerName] = await Promise.all([getExpected(params.id), getPrinterName()]);
   if (!item) notFound();
 

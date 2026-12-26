@@ -34,7 +34,8 @@ const COLS = "md:grid md:grid-cols-[minmax(0,2.4fr)_minmax(128px,1.1fr)_minmax(0
 const COLS_ADMIN =
   "md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(128px,1.1fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(110px,1fr)_56px] md:items-center md:gap-4";
 
-export default async function ProjectsPage({ searchParams }: { searchParams: { q?: string; status?: string } }) {
+export default async function ProjectsPage(props: { searchParams: Promise<{ q?: string; status?: string }> }) {
+  const searchParams = await props.searchParams;
   const q = (searchParams.q ?? "").trim();
   const status = isProjectStatus(searchParams.status) ? searchParams.status : "";
   const supabase = createClient();

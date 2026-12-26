@@ -10,7 +10,8 @@ export const dynamic = "force-dynamic";
 
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
-export default async function EditQuotationPage({ params }: { params: { id: string; qid: string } }) {
+export default async function EditQuotationPage(props: { params: Promise<{ id: string; qid: string }> }) {
+  const params = await props.params;
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect(`/projects/${params.id}`);
 

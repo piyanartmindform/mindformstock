@@ -1,9 +1,9 @@
 // UI + API tests for Documents Phase 2B. LOCAL Supabase + fake files (tests/fixtures/documents) only.
 // Writing tests use a fresh project each run, so re-runs don't interfere and duplicates are per-project.
-import { test, expect, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { ADMIN, STAFF, PASSWORD, login } from "./helpers";
+import { ADMIN, STAFF, PASSWORD, alertText, login, test } from "./helpers";
 
 const CUSTOMER_A = "e2e20000-0000-4000-8000-000000000001";
 const CUSTOMER_A_NAME = "ลูกค้าทดสอบ A";
@@ -172,7 +172,7 @@ test("admin: Excel -> draft quotation with column mapping, then CSV -> next revi
 
   // required header fields are checked before anything is saved
   await page.getByRole("button", { name: "สร้างฉบับร่างจาก 3 รายการ" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText("กรุณากรอกเลขที่เอกสาร");
+  await expect(alertText(page)).toHaveText("กรุณากรอกเลขที่เอกสาร");
   expect((await rest<any[]>(`quotations_mf?project_id=eq.${pid}&select=id`)).length).toBe(0);
 
   await page.getByLabel("ชื่อชุดใบเสนอราคา *").fill("งานหลักจากไฟล์");

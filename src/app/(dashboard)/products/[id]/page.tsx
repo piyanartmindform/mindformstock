@@ -6,30 +6,33 @@ import Link from "next/link";
 import { formatDateShort } from "@/lib/utils";
 import { ProductImage } from "@/components/ui/ProductImage";
 import { getCurrentUserRole } from "@/lib/auth";
+import { PRODUCT_COLUMNS, getProductCosts } from "@/lib/queries/products";
 import { ProductDeleteButton } from "./ProductDeleteButton";
 
 async function getProductDetail(id: string) {
   const supabase = createClient();
   const [productRes, stockInRes, stockOutRes] = await Promise.all([
-    supabase.from("products_mf").select("*, categories_mf(name)").eq("id", id).single(),
+    supabase.from("products_mf").select(`${PRODUCT_COLUMNS}, categories_mf(name)`).eq("id", id).single(),
     supabase.from("stock_in_mf").select("*").eq("product_id", id).order("received_date", { ascending: false }).limit(20),
     supabase.from("stock_out_mf").select("*").eq("product_id", id).order("sold_date", { ascending: false }).limit(20),
   ]);
   if (productRes.error) return null;
   return {
-    product: productRes.data,
+    product: productRes.data as any,
     stockIn: stockInRes.data ?? [],
     stockOut: stockOutRes.data ?? [],
   };
 }
 
-export default async function ProductDetailPage({ params }: { params: { id: string } }) {
+export default async function ProductDetailPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params;
   const [data, role] = await Promise.all([getProductDetail(params.id), getCurrentUserRole()]);
   if (!data) notFound();
 
   const { product: p, stockIn, stockOut } = data;
   const isLow = p.current_stock <= p.min_stock_level;
   const isAdmin = role === "admin";
+  const cost = isAdmin ? (await getProductCosts([p.id])).get(p.id) : null;
 
   return (
     <div className="p-4 space-y-5 max-w-2xl mx-auto w-full">
@@ -101,7 +104,7 @@ export default async function ProductDetailPage({ params }: { params: { id: stri
             <div className="flex justify-between">
               <span className="text-gray-500">ราคาต้นทุน</span>
               <span className="font-medium">
-                {p.cost_thb != null ? `฿${Number(p.cost_thb).toLocaleString("th-TH", { minimumFractionDigits: 2 })}` : "-"}
+                {cost != null ? `฿${cost.toLocaleString("th-TH", { minimumFractionDigits: 2 })}` : "-"}
               </span>
             </div>
           )}

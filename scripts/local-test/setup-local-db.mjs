@@ -58,7 +58,9 @@ local("supabase/migrations/20261222000000_documents_phase2c.sql");
 local("supabase/migrations/20261223000000_smart_import.sql");
 local("supabase/migrations/20261224000000_ai_reading.sql");
 local("supabase/migrations/20261225000000_cost_mapping.sql");
-local("supabase/migrations/20261226000000_cost_compare.sql");
+local("supabase/migrations/20261227000000_product_cost_access.sql");
+local("supabase/migrations/20261228000000_product_cost_lockdown.sql");
+local("supabase/migrations/20261229000000_cost_compare.sql");
 // This is the LOCAL test database: mark it so (the migration's default is 'production' + AI off). Only here may
 // the mock reader store results; Production stays 'production' + 'off' and no API role can change it.
 local("(mark as test database)", "update public.runtime_settings_mf set environment = 'test', ai_extract_mode = 'mock', updated_at = now();");

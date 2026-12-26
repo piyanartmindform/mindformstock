@@ -2,13 +2,18 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUserRole } from "@/lib/auth";
+import { getActiveProductsWithCost } from "@/lib/queries/products";
 import { COST_SOURCES, type CostSource, type Costing } from "@/lib/costing";
 import { PageHeading, linkText } from "../../../ui";
-import { CostForm, type CompareTarget, type CostProduct, type SupplierItem } from "../CostForm";
+import { CostForm, type CompareTarget, type SupplierItem } from "../CostForm";
 
 export const dynamic = "force-dynamic";
 
-export default async function NewCostPage({ params, searchParams }: { params: { id: string }; searchParams: { source?: string; line?: string; set?: string; option?: string } }) {
+export default async function NewCostPage(
+  props: { params: Promise<{ id: string }>; searchParams: Promise<{ source?: string; line?: string; set?: string; option?: string }> }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   // costs are admin-only (also enforced by the database functions and RLS)
   if ((await getCurrentUserRole()) !== "admin") redirect(`/projects/${params.id}`);
   const source: CostSource = COST_SOURCES.includes(searchParams.source as CostSource) ? (searchParams.source as CostSource) : "supplier";
@@ -18,10 +23,10 @@ export default async function NewCostPage({ params, searchParams }: { params: { 
     supabase.from("projects_mf").select("id, project_code, name").eq("id", params.id).maybeSingle(),
     supabase.rpc("get_project_costing", { p_project_id: params.id }),
     source === "supplier" ? supabase.rpc("get_cost_supplier_items", { p_project_id: params.id }) : null,
-    source === "stock" ? supabase.from("products_mf").select("id, name, model, unit, current_stock, cost_thb").eq("is_active", true).order("name") : null,
+    source === "stock" ? getActiveProductsWithCost().catch(() => undefined) : [],
   ]);
   if (!project) notFound();
-  const failed = costing.error || items?.error || products?.error;
+  const failed = costing.error || items?.error || !products;
 
   // an option of a price comparison: starts with the sales lines the set's other costs are for
   const data = costing.data as Costing | null;
@@ -48,7 +53,7 @@ export default async function NewCostPage({ params, searchParams }: { params: { 
           source={source}
           costing={costing.data as Costing}
           supplierItems={(items?.data ?? []) as SupplierItem[]}
-          products={(products?.data ?? []) as CostProduct[]}
+          products={products ?? []}
           presetLine={searchParams.line}
           compare={compare}
         />

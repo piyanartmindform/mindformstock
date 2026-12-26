@@ -25,13 +25,14 @@ async function getPrinterName() {
   return data?.full_name ?? null;
 }
 
-export default async function PrintDeliveryPage({
-  params,
-  searchParams,
-}: {
-  params: { id: string };
-  searchParams: { doc?: string; lang?: string; preview?: string };
-}) {
+export default async function PrintDeliveryPage(
+  props: {
+    params: Promise<{ id: string }>;
+    searchParams: Promise<{ doc?: string; lang?: string; preview?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const isNote = searchParams.doc === "note";
   const lang = docLang(searchParams.lang);
   const t = docText(lang);

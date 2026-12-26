@@ -1,7 +1,7 @@
 // UI + API tests for Quotations Phase 2A. LOCAL Supabase + fake data only.
 // Each writing test works on its own fresh project (created with the local service key), so re-runs don't interfere.
-import { test, expect, type Page } from "@playwright/test";
-import { ADMIN, STAFF, PASSWORD, login } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { ADMIN, STAFF, PASSWORD, login, test } from "./helpers";
 
 const CUSTOMER_A = "e2e20000-0000-4000-8000-000000000001";
 const CUSTOMER_A_NAME = "ลูกค้าทดสอบ A";

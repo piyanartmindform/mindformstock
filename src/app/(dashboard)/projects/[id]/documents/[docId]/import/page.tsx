@@ -16,7 +16,8 @@ export const dynamic = "force-dynamic";
 // Import a document of this project as a DRAFT (admin only):
 //  - a sales quotation (or other) -> sales quotation draft;  a supplier quotation -> supplier price draft (cost).
 //  - Excel/CSV: read in the browser;  PDF/photo: from a stored reader result (Phase 2C: mock reader only).
-export default async function ImportDocumentPage({ params }: { params: { id: string; docId: string } }) {
+export default async function ImportDocumentPage(props: { params: Promise<{ id: string; docId: string }> }) {
+  const params = await props.params;
   const role = await getCurrentUserRole();
   if (role !== "admin") redirect(`/projects/${params.id}`);
 
