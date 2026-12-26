@@ -62,12 +62,21 @@ export function StatCard({
   detail?: React.ReactNode;
   accent?: boolean;
 }) {
+  // The value is shown in full: it gets smaller only when the card is too narrow for it (about 0.62em a character;
+  // Thai marks above and below take no width).
+  const chars = typeof value === "string" ? value.replace(/\p{Mn}/gu, "").length : 1;
   return (
     <div className={cn("min-w-0 rounded-[14px] border p-3 sm:px-[18px] sm:py-4", accent ? "border-[#b9def1] bg-[#f2faff]" : "border-line bg-white")}>
       <p className="text-xs font-semibold text-muted sm:text-[13px]">{label}</p>
-      <p className={cn("mt-1 truncate text-[21px] font-bold tabular-nums tracking-tight sm:text-[27px]", accent ? "text-[#137bab]" : "text-ink")}>
-        {value}
-      </p>
+      <div className="mt-1 [container-type:inline-size]">
+        <p
+          data-testid="stat-value"
+          style={{ "--fit": `${(100 / (chars * 0.62)).toFixed(2)}cqw` } as React.CSSProperties}
+          className={cn("truncate text-[length:min(21px,var(--fit))] font-bold tabular-nums tracking-tight sm:text-[length:min(27px,var(--fit))]", accent ? "text-[#137bab]" : "text-ink")}
+        >
+          {value}
+        </p>
+      </div>
       {detail && <p className="text-[11px] text-muted sm:text-xs">{detail}</p>}
     </div>
   );
