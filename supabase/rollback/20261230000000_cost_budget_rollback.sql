@@ -19,6 +19,7 @@ drop function get_project_budget(uuid);
 drop function get_budget_preview(uuid);
 drop table project_cost_budgets_mf;
 drop function mf_budget_diff(jsonb, jsonb);
+drop function mf_budget_fields(jsonb, jsonb, text[]);
 drop function mf_budget_snapshot(jsonb);
 drop function mf_budget_frozen();
 

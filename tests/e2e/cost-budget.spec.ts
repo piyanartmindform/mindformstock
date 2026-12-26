@@ -159,3 +159,45 @@ test("admin: a cost on a replaced supplier price needs its own reason", async ({
   await expect(page.getByTestId("budget-lines")).toContainText("ใช้ราคาฉบับเก่า: ยืนราคาเดิมให้งานนี้");
   await shot(page, "budget");
 });
+
+test("admin: the same amounts on a new revision, with other terms: shown as changed and can be confirmed again", async ({ page }) => {
+  test.setTimeout(90_000);
+  const pid = setup();
+  const confirmBudget = (note: string) => localChange(`${asAdmin} select confirm_project_budget('${pid}', get_budget_preview('${pid}')->>'token', ${note}, '{}', gen_random_uuid());`);
+  confirmBudget("null");
+  localChange(`${asAdmin} select confirm_quotation((create_quotation_revision((select id from quotations_mf where project_id = '${pid}' and status = 'confirmed'))->>'id')::uuid);`);
+  localChange(`${asAdmin} update project_costs_mf set import_cost = 'included' where project_id = '${pid}' and description = 'ผลิตตู้';`);
+  await login(page, ADMIN);
+  await page.goto(`/projects/${pid}?tab=cost`);
+  await expect(box(page)).toContainText("ข้อมูลเปลี่ยนจากงบ");
+  await expect(box(page)).not.toContainText("ตรงกับงบ");
+  await box(page).getByRole("link", { name: "ยืนยันงบฉบับใหม่" }).click();
+  await expect(page.getByTestId("budget-other")).toContainText("Rev.0 →");
+  await expect(page.getByTestId("budget-change")).toHaveCount(1);
+  await expect(page.getByTestId("budget-change")).toContainText("ค่านำเข้า: ไม่ใช่สินค้านำเข้า → รวมค่านำเข้าแล้ว");
+  await expect(page.getByTestId("budget-change")).toContainText("฿50,000.00 (เท่าเดิม)");
+  await shot(page, "same-amounts");
+  await page.getByLabel(/เหตุผลที่ยืนยันงบฉบับใหม่/).fill("ใบเสนอราคาฉบับใหม่ ยอดเดิม");
+  await page.getByRole("button", { name: "ยืนยันงบต้นทุนฉบับ 2" }).click();
+  await expect(page.getByRole("status")).toContainText("ฉบับ 2");
+  await expect(page.getByTestId("budget-same")).toBeVisible();
+  expect(budgets(pid)).toBe("2");
+});
+
+test("admin: today's costs incomplete without any difference: a warning, never 'matches the budget'", async ({ page }) => {
+  const pid = setup();
+  localChange(`${asAdmin} select confirm_project_budget('${pid}', get_budget_preview('${pid}')->>'token', null, '{}', gen_random_uuid());`);
+  const bid = localRead(`select id from project_cost_budgets_mf where project_id = '${pid}'`);
+  localChange(`${asAdmin} select set_cost_line_check('${pid}', i.line_id, q.id, mf_cost_revision('${pid}'), false, null) from quotation_items_mf i join quotations_mf q on q.id = i.quotation_id where q.project_id = '${pid}' and i.line_no = 1;`);
+  await login(page, ADMIN);
+  await page.goto(`/projects/${pid}?tab=cost`);
+  await expect(box(page)).toContainText("ต้นทุนปัจจุบันยังไม่ครบ");
+  await expect(box(page).getByText("ตรงกับงบ", { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId("budget-missing")).toContainText("ยังไม่ยืนยันว่าต้นทุนครบ 1 รายการขาย");
+  await expect(box(page).getByRole("link", { name: "ยืนยันงบฉบับใหม่" })).toHaveCount(0);
+  await shot(page, "same-but-incomplete");
+  await page.goto(`/projects/${pid}/costs/budget/${bid}`);
+  await expect(page.getByTestId("budget-incomplete")).toBeVisible();
+  await expect(page.getByTestId("budget-same")).toHaveCount(0);
+  await shot(page, "budget-incomplete");
+});

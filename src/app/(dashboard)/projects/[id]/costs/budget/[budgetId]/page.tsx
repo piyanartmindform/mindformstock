@@ -59,6 +59,10 @@ export default async function BudgetPage(props: { params: Promise<{ id: string; 
       )}
       {diff.changed ? (
         <BudgetChanges d={diff} title="ปัจจุบันต่างจากงบนี้" sub="งบนี้ → ปัจจุบัน" incomplete={!data.is_complete} />
+      ) : !data.is_complete ? (
+        <p className="rounded-[10px] border border-[#f1d9a6] bg-[#fff8e8] px-4 py-3 text-sm text-[#6b4a07]" data-testid="budget-incomplete">
+          <span className="font-semibold">ต้นทุนปัจจุบันยังไม่ครบ</span> — ยอดยังตรงกับงบนี้ แต่อาจเปลี่ยนอีก ดูสิ่งที่ต้องทำในแท็บต้นทุนและกำไร
+        </p>
       ) : (
         <p className="rounded-[10px] border border-line bg-white px-4 py-3 text-sm text-ink" data-testid="budget-same">ต้นทุนปัจจุบันตรงกับงบนี้</p>
       )}

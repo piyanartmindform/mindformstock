@@ -144,7 +144,7 @@ export function lineName(l: { item_code?: string | null; description?: string })
 }
 
 // what to look at, in words. Works on today's costs and on the copy kept in a budget.
-export function warningText(w: CostWarning, lines: Map<string, SalesLine>, costs: Map<string, ProjectCost>): string {
+export function warningText(w: CostWarning, lines: Map<string, Pick<SalesLine, "item_code" | "description">>, costs: Map<string, Pick<ProjectCost, "description">>): string {
   const l = w.line_id ? lines.get(w.line_id) : undefined;
   const line = l ? lineName(l) : "";
   const cost = w.cost_id ? costs.get(w.cost_id)?.description.split("\n")[0] ?? "" : "";
@@ -166,11 +166,15 @@ export function warningText(w: CostWarning, lines: Map<string, SalesLine>, costs
 
 // Cost budget (Phase 3A-3): the copy an admin confirmed, and its difference to today. Both come from the database.
 export type BudgetSnapshot = Pick<Costing, "revenue" | "total_cost" | "central_cost" | "profit" | "profit_pct" | "sets" | "lines" | "costs" | "warnings">;
-type Change = { kind: "added" | "removed" | "changed"; description: string; unit: string | null; old_quantity: number | null; new_quantity: number | null; old_amount: number | null; new_amount: number | null };
+type Change = { kind: "added" | "removed" | "changed"; description: string; unit: string | null; old_quantity: number | null; new_quantity: number | null; old_amount: number | null; new_amount: number | null; fields: FieldChange[] };
+export type FieldChange = { field: string; old: string | number | null; new: string | number | null };
 export type BudgetDiff = {
-  changed: boolean;
+  changed: boolean; // also when every amount is the same
+  quotes: { series_id: string; series_name: string; old_doc_no: string; old_revision_no: number; new_doc_no: string; new_revision_no: number }[];
   lines: (Change & { line_id: string; item_code: string | null })[];
   costs: (Change & { cost_id: string; source_type: CostSource; supplier_name: string | null; old_doc_no: string | null; new_doc_no: string | null; moved: boolean })[];
+  sets: { set_id: string; name: string; kind: Change["kind"] }[];
+  warnings: (CostWarning & { kind: "added" | "removed"; cost_description: string | null; line_item_code: string | null; line_description: string | null })[];
   old_revenue: number;
   new_revenue: number | null;
   old_total_cost: number;

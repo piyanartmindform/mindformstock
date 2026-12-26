@@ -249,6 +249,71 @@ record("D8 version 1 still shows its own difference to today", kinds((await budg
   record("D11 and the budget keeps the old revision", near((await budget(b2.id)).budget.revenue, 200000));
 }
 
+// --------------------------------------------------------------------------- changes without a change of amount (review of 986d4f3)
+{
+  await as(db, "postgres");
+  const snap = v.snapshot;
+  const diff = async (a, b) => (await q(db, "select mf_budget_diff($1::jsonb, $2::jsonb) d", [j(a), j(b)]))[0].d;
+  record("S1 the same copy: not changed, nothing listed", !(await diff(snap, snap)).changed);
+  // alter every value of every line, cost and comparison, one at a time: what is NOT seen as a change must be on this list
+  const unseen = { lines: new Set(), costs: new Set(), sets: new Set() };
+  for (const part of Object.keys(unseen)) for (const [n, o] of snap[part].entries()) for (const k of Object.keys(o)) {
+    if (k === "shares") continue;
+    const x = structuredClone(snap);
+    x[part][n][k] = "เปลี่ยน";
+    const d = await diff(snap, x);
+    if (!d.changed) unseen[part].add(k);
+    else if (![d.quotes, d.lines, d.costs, d.sets].some((y) => y?.length)) record(`S2 ${part}.${k}: changed, but nothing says what`, false);
+  }
+  const list = (x) => [...x].sort().join(" ");
+  record("S2 lines: only derived values, the order and what only a new revision can change", list(unseen.lines) === "checked_at cost cost_count labour_unit_price line_no line_total profit quotation_id series_id series_name status unit_price", list(unseen.lines));
+  record("S3 costs: only traces of who and when, names from the product list and what the warnings or the comparisons tell",
+    list(unseen.costs) === "compare_set_id confirmed_at confirmed_by counted created_at created_by option_no product_model product_name supplier_quantity supplier_quote_id supplier_status updated_at updated_by version", list(unseen.costs));
+  record("S4 comparisons: everything", list(unseen.sets) === "", list(unseen.sets));
+  await as(db, ADMIN);
+}
+{
+  const p = await project("S", LINES.slice(0, 2));
+  const [a, b] = (await costing(p.id)).lines;
+  const s = await supplier(p.id, { name: "Supplier S", doc_no: "S-1" }, [{ description: "ของ", quantity: "1", unit_price: "5000" }]);
+  const [k] = await add(p.id, [sup(s.items[0])], "value", [a, b]);
+  await confirmAll(p.id);
+  await confirm(p.id);
+  const same = (d) => near(d.new_total_cost, d.old_total_cost) && near(d.new_revenue, d.old_revenue) && adds(d);
+  // the same revision again, number by number: only the document is new
+  const r = await rpc("create_quotation_revision", p.quote);
+  await rpc("confirm_quotation", r.id);
+  let x = await preview(p.id);
+  record("S5 a new sales revision with the same amounts is a change", x.is_complete && x.diff.changed && same(x.diff) && x.diff.lines.length === 0
+    && x.diff.quotes?.length === 1 && x.diff.quotes[0].old_revision_no === 0 && x.diff.quotes[0].new_revision_no === 1, [x.is_complete, x.diff]);
+  const two = await confirm(p.id, { note: "ใบเสนอราคาฉบับใหม่" });
+  record("S6 and can be confirmed as version 2, on the new revision", two.version === 2 && (await budget(two.id)).budget.snapshot.lines.every((l) => l.revision_no === 1));
+  // the terms of a cost
+  await as(db, "postgres"); await q(db, "update project_costs_mf set import_cost = 'included', note = 'รวมภาษีนำเข้า' where id = $1", [k]); await as(db, ADMIN);
+  x = await preview(p.id);
+  record("S7 other terms of a cost with the same amount are a change, with the old and the new value", x.diff.changed && same(x.diff) && x.diff.costs.length === 1 && !x.diff.costs[0].moved
+    && j(x.diff.costs[0].fields?.map((f) => [f.field, f.old, f.new])) === j([["import_cost", "na", "included"], ["note", null, "รวมภาษีนำเข้า"]]), x.diff.costs);
+  record("S8 and can be confirmed as version 3", (await confirm(p.id, { note: "ตกลงเงื่อนไขนำเข้าใหม่" })).version === 3);
+  // only a warning
+  await as(db, "postgres"); await q(db, "update supplier_quotes_mf set status = 'superseded' where id = $1", [s.id]); await as(db, ADMIN);
+  x = await preview(p.id);
+  record("S9 only a new warning is a change, with the names needed to show it", x.diff.changed && same(x.diff) && x.diff.costs.length === 0 && x.diff.warnings?.length === 1
+    && x.diff.warnings[0].kind === "added" && x.diff.warnings[0].code === "superseded_price" && x.diff.warnings[0].cost_description === "ของ", x.diff);
+  await expectError("S10 the kept supplier price still needs its own reason", () => confirm(p.id, { note: "x" }), /ยังใช้ราคาเดิม/);
+  const four = await confirm(p.id, { note: "รับทราบ", keep: { [k]: "ยืนราคาเดิม" } });
+  record("S11 and can be confirmed as version 4", four.version === 4);
+  await as(db, "postgres"); await q(db, "update supplier_quotes_mf set status = 'recorded' where id = $1", [s.id]); await as(db, ADMIN);
+  x = await preview(p.id);
+  record("S12 a warning that is gone is a change too", x.diff.changed && x.diff.warnings?.length === 1 && x.diff.warnings[0].kind === "removed", x.diff.warnings);
+  const five = await confirm(p.id, { note: "ราคากลับมาใช้ได้" });
+  // incomplete without any difference: the screens need both facts
+  await rpc("set_cost_line_check", p.id, a.line_id, r.id, (await costing(p.id)).cost_revision, false, null);
+  x = await preview(p.id);
+  const g5 = await budget(five.id);
+  record("S13 a line opened again: no difference, but not complete, in both answers", !x.diff.changed && x.is_complete === false && !g5.diff.changed && g5.is_complete === false, [x.diff, x.is_complete]);
+  await expectError("S14 and it can't be confirmed", () => confirm(p.id, { note: "x" }), /ยังไม่ครบ/);
+}
+
 // --------------------------------------------------------------------------- supplier price replaced: moved, and kept with a reason
 {
   const p = await project("K", LINES.slice(0, 2));

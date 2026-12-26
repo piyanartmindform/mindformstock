@@ -94,7 +94,7 @@ export function ProjectCosts({ projectId, costing: c, budget, recordedSupplierQu
         </p>
       )}
 
-      {c.line_count > 0 && <BudgetBox projectId={projectId} costing={c} budget={budget} />}
+      {(c.line_count > 0 || budget?.latest) && <BudgetBox projectId={projectId} costing={c} budget={budget} />}
 
       {c.warnings.length > 0 && (
         <section className="rounded-[14px] border border-[#f1d9a6] bg-[#fffbf0] p-4 sm:p-5" data-testid="cost-warnings">

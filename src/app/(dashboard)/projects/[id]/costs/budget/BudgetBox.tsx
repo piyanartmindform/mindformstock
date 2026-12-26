@@ -18,6 +18,7 @@ export function BudgetBox({ projectId, costing: c, budget }: { projectId: string
   const { latest, diff } = budget;
   const open = c.line_count - c.complete_count;
   const missing = [
+    c.line_count === 0 && "ไม่มีใบเสนอราคาที่ยืนยันแล้ว",
     open > 0 && `ยังไม่ยืนยันว่าต้นทุนครบ ${open} รายการขาย`,
     c.sets.some((s) => s.chosen_option === null) && "ยังมีชุดเทียบราคาที่ไม่ได้เลือก",
     c.costs.some((x) => x.counted && x.import_cost === "missing") && "ยังมีต้นทุนที่ไม่รวมค่านำเข้า",
@@ -35,7 +36,9 @@ export function BudgetBox({ projectId, costing: c, budget }: { projectId: string
             {!latest ? (
               <StatusPill tone={budget.is_complete ? "info" : "gray"}>{budget.is_complete ? "พร้อมยืนยัน" : "ยังยืนยันไม่ได้"}</StatusPill>
             ) : diff?.changed ? (
-              <StatusPill tone="warning">ต้นทุนเปลี่ยนจากงบ</StatusPill>
+              <StatusPill tone="warning">{Math.round(delta * 100) !== 0 ? "ต้นทุนเปลี่ยนจากงบ" : "ข้อมูลเปลี่ยนจากงบ"}</StatusPill>
+            ) : !budget.is_complete ? (
+              <StatusPill tone="warning">ต้นทุนปัจจุบันยังไม่ครบ</StatusPill>
             ) : (
               <StatusPill tone="success">ตรงกับงบ</StatusPill>
             )}
@@ -49,9 +52,9 @@ export function BudgetBox({ projectId, costing: c, budget }: { projectId: string
           ) : (
             <p className="mt-1 text-sm text-muted">เก็บต้นทุนและกำไรที่ตกลงไว้เป็นหลักฐาน เพื่อเทียบกับที่เปลี่ยนภายหลัง</p>
           )}
-          {!budget.is_complete && (!latest || diff?.changed) && missing.length > 0 && (
+          {!budget.is_complete && (
             <div className="mt-2 text-sm text-[#6b4a07]" data-testid="budget-missing">
-              <p className="font-semibold">{latest ? "ต้นทุนปัจจุบันยังไม่ครบ ส่วนต่างอาจเปลี่ยนอีก" : "ต้องทำก่อนยืนยันงบ"}</p>
+              <p className="font-semibold">{!latest ? "ต้องทำก่อนยืนยันงบ" : diff?.changed ? "ต้นทุนปัจจุบันยังไม่ครบ ส่วนต่างอาจเปลี่ยนอีก" : "ต้นทุนปัจจุบันยังไม่ครบ แม้ยอดยังตรงกับงบ"}</p>
               <ul className="list-disc pl-5">{missing.map((m) => <li key={m}>{m}</li>)}</ul>
             </div>
           )}

@@ -57,41 +57,74 @@ language sql immutable set search_path = public as $$
                          from jsonb_array_elements(c->'costs') with ordinality x(k, n) where (k->>'counted')::boolean), '[]'::jsonb))
 $$;
 
--- a -> b, per sales line and per cost. The amounts of 'costs' add up to the change of total_cost, those of 'lines' to the change of revenue.
+-- the given fields that differ: [{field, old, new}]
+create or replace function mf_budget_fields(o jsonb, w jsonb, f text[]) returns jsonb
+language sql immutable set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('field', k, 'old', o->k, 'new', w->k) order by n), '[]'::jsonb)
+    from unnest(f) with ordinality t(k, n) where o->k is distinct from w->k
+$$;
+
+-- a -> b: sales revisions, lines, costs, comparisons and warnings. 'changed' also when every amount is the same, and then one of the
+-- lists says what. The amounts of 'costs' add up to the change of total_cost, those of 'lines' to the change of revenue.
+-- Not a change: traces of who and when, names from the product list, the order, and line checks (is_complete tells those).
 create or replace function mf_budget_diff(a jsonb, b jsonb) returns jsonb
 language sql immutable set search_path = public as $$
   with l as (
-    select o.x as o, w.x as w, coalesce(w.n, o.n) as n
+    select o.x as o, w.x as w, coalesce(w.n, o.n) as n,
+           mf_budget_fields(o.x, w.x, array['item_code', 'description', 'group_name', 'unit', 'quantity', 'revenue', 'no_cost_reason']) as f
       from (select x, n from jsonb_array_elements(a->'lines') with ordinality t(x, n)) o
       full join (select x, n from jsonb_array_elements(b->'lines') with ordinality t(x, n)) w on w.x->>'line_id' = o.x->>'line_id'),
   k as (
     select o.x as o, w.x as w, coalesce(w.n, o.n) as n,
            (select jsonb_object_agg(s->>'line_id', s->'amount_thb') from jsonb_array_elements(o.x->'shares') s) as os,
-           (select jsonb_object_agg(s->>'line_id', s->'amount_thb') from jsonb_array_elements(w.x->'shares') s) as ws
+           (select jsonb_object_agg(s->>'line_id', s->'amount_thb') from jsonb_array_elements(w.x->'shares') s) as ws,
+           mf_budget_fields(o.x, w.x, array['source_type', 'product_id', 'supplier_quote_item_id', 'supplier_name', 'supplier_doc_no', 'supplier_item_code', 'supplier_group',
+             'supplier_valid_until', 'description', 'quantity', 'unit', 'unit_cost', 'currency', 'fx_rate', 'fx_date', 'price_vat', 'vat_rate', 'amount', 'amount_thb',
+             'import_cost', 'ref_unit_cost', 'share_method', 'note']) as f
       from (select x, n from jsonb_array_elements(a->'costs') with ordinality t(x, n)) o
       full join (select x, n from jsonb_array_elements(b->'costs') with ordinality t(x, n)) w on w.x->>'id' = o.x->>'id'),
+  dq as (
+    select coalesce(jsonb_agg(jsonb_build_object('series_id', o.id, 'series_name', w.name,
+             'old_doc_no', o.doc_no, 'old_revision_no', o.rev, 'new_doc_no', w.doc_no, 'new_revision_no', w.rev) order by w.name, o.id), '[]'::jsonb) as r
+      from (select distinct x->>'series_id' as id, x->>'doc_no' as doc_no, x->'revision_no' as rev from jsonb_array_elements(a->'lines') x) o
+      join (select distinct x->>'series_id' as id, x->>'series_name' as name, x->>'doc_no' as doc_no, x->'revision_no' as rev from jsonb_array_elements(b->'lines') x) w on w.id = o.id
+     where (o.doc_no, o.rev) is distinct from (w.doc_no, w.rev)),
   dl as (
     select coalesce(jsonb_agg(jsonb_build_object(
              'line_id', coalesce(w, o)->'line_id', 'kind', case when o is null then 'added' when w is null then 'removed' else 'changed' end,
              'item_code', coalesce(w, o)->'item_code', 'description', coalesce(w, o)->'description', 'unit', coalesce(w, o)->'unit',
-             'old_quantity', o->'quantity', 'new_quantity', w->'quantity', 'old_amount', o->'revenue', 'new_amount', w->'revenue') order by n, w is null), '[]'::jsonb) as r
-      from l where o is null or w is null
-        or (o->'item_code', o->'description', o->'unit', o->'quantity', o->'revenue') is distinct from (w->'item_code', w->'description', w->'unit', w->'quantity', w->'revenue')),
+             'old_quantity', o->'quantity', 'new_quantity', w->'quantity', 'old_amount', o->'revenue', 'new_amount', w->'revenue',
+             'fields', case when o is null or w is null then '[]'::jsonb else f end) order by n, w is null), '[]'::jsonb) as r
+      from l where f <> '[]'::jsonb),
   dk as (
     select coalesce(jsonb_agg(jsonb_build_object(
              'cost_id', coalesce(w, o)->'id', 'kind', case when o is null then 'added' when w is null then 'removed' else 'changed' end,
              'source_type', coalesce(w, o)->'source_type', 'description', coalesce(w, o)->'description', 'unit', coalesce(w, o)->'unit',
              'supplier_name', coalesce(w, o)->'supplier_name', 'old_doc_no', o->'supplier_doc_no', 'new_doc_no', w->'supplier_doc_no',
              'old_quantity', o->'quantity', 'new_quantity', w->'quantity', 'old_amount', o->'amount_thb', 'new_amount', w->'amount_thb',
-             'moved', o is not null and w is not null and os is distinct from ws and o->'amount_thb' = w->'amount_thb') order by n, w is null), '[]'::jsonb) as r
-      from k where o is null or w is null or os is distinct from ws
-        or (o->'description', o->'unit', o->'quantity', o->'unit_cost', o->'currency', o->'fx_rate', o->'price_vat', o->'vat_rate', o->'amount_thb', o->'supplier_quote_item_id')
-           is distinct from (w->'description', w->'unit', w->'quantity', w->'unit_cost', w->'currency', w->'fx_rate', w->'price_vat', w->'vat_rate', w->'amount_thb', w->'supplier_quote_item_id'))
+             'moved', o is not null and w is not null and os is distinct from ws and o->'amount_thb' = w->'amount_thb',
+             'fields', case when o is null or w is null then '[]'::jsonb else f end) order by n, w is null), '[]'::jsonb) as r
+      from k where f <> '[]'::jsonb or os is distinct from ws),
+  ds as (
+    select coalesce(jsonb_agg(jsonb_build_object('set_id', coalesce(w.x, o.x)->'id', 'name', coalesce(w.x, o.x)->'name',
+             'kind', case when o.x is null then 'added' when w.x is null then 'removed' else 'changed' end) order by coalesce(w.n, o.n), w.x is null), '[]'::jsonb) as r
+      from (select x, n from jsonb_array_elements(a->'sets') with ordinality t(x, n)) o
+      full join (select x, n from jsonb_array_elements(b->'sets') with ordinality t(x, n)) w on w.x->>'id' = o.x->>'id'
+     where o.x is distinct from w.x),
+  dw as ( -- with the names of the side the warning is from
+    select coalesce(jsonb_agg(x || jsonb_build_object('kind', kind,
+             'cost_description', (select c->'description' from jsonb_array_elements(side->'costs') c where c->>'id' = x->>'cost_id'),
+             'line_item_code', (select c->'item_code' from jsonb_array_elements(side->'lines') c where c->>'line_id' = x->>'line_id'),
+             'line_description', (select c->'description' from jsonb_array_elements(side->'lines') c where c->>'line_id' = x->>'line_id')) order by kind, n), '[]'::jsonb) as r
+      from (select 'added' as kind, b as side, x, n from jsonb_array_elements(b->'warnings') with ordinality t(x, n) where not a->'warnings' @> jsonb_build_array(x)
+            union all
+            select 'removed', a, x, n from jsonb_array_elements(a->'warnings') with ordinality t(x, n) where not b->'warnings' @> jsonb_build_array(x)) y)
   select jsonb_build_object(
-    'changed', dl.r <> '[]'::jsonb or dk.r <> '[]'::jsonb, 'lines', dl.r, 'costs', dk.r,
+    'changed', dq.r <> '[]'::jsonb or dl.r <> '[]'::jsonb or dk.r <> '[]'::jsonb or ds.r <> '[]'::jsonb or dw.r <> '[]'::jsonb,
+    'quotes', dq.r, 'lines', dl.r, 'costs', dk.r, 'sets', ds.r, 'warnings', dw.r,
     'old_revenue', a->'revenue', 'new_revenue', b->'revenue', 'old_total_cost', a->'total_cost', 'new_total_cost', b->'total_cost',
     'old_profit', a->'profit', 'new_profit', b->'profit')
-    from dl, dk
+    from dq, dl, dk, ds, dw
 $$;
 
 -- What would be confirmed now, its token, and how it differs from the latest budget
@@ -193,7 +226,7 @@ end $$;
 do $$
 declare f text;
 begin
-  foreach f in array array['mf_budget_frozen()', 'mf_budget_snapshot(jsonb)', 'mf_budget_diff(jsonb, jsonb)'] loop
+  foreach f in array array['mf_budget_frozen()', 'mf_budget_snapshot(jsonb)', 'mf_budget_fields(jsonb, jsonb, text[])', 'mf_budget_diff(jsonb, jsonb)'] loop
     execute format('revoke all on function %s from public, anon, authenticated', f);
   end loop;
   foreach f in array array['get_budget_preview(uuid)', 'get_project_budget(uuid)', 'confirm_project_budget(uuid, text, text, jsonb, uuid)'] loop

@@ -1,9 +1,25 @@
 import { formatBaht, formatQty } from "@/lib/quotations";
-import { COST_SOURCE_LABEL, lineName, type BudgetDiff, type BudgetSnapshot, type ProjectCost } from "@/lib/costing";
+import { COST_SOURCE_LABEL, IMPORT_COST_LABEL, PRICE_VAT_LABEL, SHARE_METHOD_LABEL, lineName, warningText, type BudgetDiff, type BudgetSnapshot, type FieldChange, type ProjectCost } from "@/lib/costing";
 import { Panel, PanelHead, StatCard, StatusPill } from "../../../ui";
 import { signed } from "./BudgetBox";
 
 const KIND = { added: { label: "เพิ่ม", tone: "info" }, removed: { label: "นำออก", tone: "gray" }, changed: { label: "เปลี่ยน", tone: "warning" } } as const;
+
+// Names of the terms a cost or a line can change in. Quantity, amounts and the supplier's document number have their own place in the row.
+const FIELD: Record<string, string> = {
+  item_code: "รหัส", description: "รายละเอียด", group_name: "กลุ่ม", unit: "หน่วย", no_cost_reason: "เหตุผลที่ไม่มีต้นทุน", source_type: "ประเภท",
+  supplier_name: "Supplier", supplier_item_code: "รหัสของ Supplier", supplier_group: "กลุ่มของ Supplier", supplier_valid_until: "ยืนราคาถึง",
+  unit_cost: "ราคาต่อหน่วย", currency: "สกุลเงิน", fx_rate: "อัตราแลกเปลี่ยน", fx_date: "วันที่อัตราแลกเปลี่ยน", price_vat: "VAT ของราคา", vat_rate: "อัตรา VAT (%)",
+  import_cost: "ค่านำเข้า", ref_unit_cost: "ราคาทุนอ้างอิง", share_method: "วิธีแบ่ง", note: "หมายเหตุ",
+};
+const VALUE: Record<string, Record<string, string>> = { source_type: COST_SOURCE_LABEL, price_vat: PRICE_VAT_LABEL, import_cost: IMPORT_COST_LABEL, share_method: { ...SHARE_METHOD_LABEL, central: "ส่วนกลาง" } };
+const ELSEWHERE = ["quantity", "revenue", "amount", "amount_thb", "supplier_doc_no"];
+function fieldTexts(fields: FieldChange[]): string[] {
+  const show = (f: string, v: string | number | null) => (v === null || v === "" ? "ไม่มี" : VALUE[f]?.[v] ?? (f === "unit_cost" || f === "ref_unit_cost" ? formatQty(Number(v)) : String(v)));
+  const named = fields.filter((x) => FIELD[x.field]).map((x) => `${FIELD[x.field]}: ${show(x.field, x.old)} → ${show(x.field, x.new)}`);
+  // e.g. another line of the same supplier quote with the same name and price
+  return named.length || fields.every((x) => ELSEWHERE.includes(x.field)) ? named : ["เปลี่ยนที่มาของราคา"];
+}
 
 export function BudgetCards({ s }: { s: BudgetSnapshot }) {
   return (
@@ -66,10 +82,12 @@ export function BudgetChanges({ d, title, sub, incomplete }: { d: BudgetDiff; ti
     <li key={key} className="flex flex-col gap-1 px-4 py-3 text-sm sm:flex-row sm:items-start sm:justify-between sm:gap-4" data-testid="budget-change">
       <span className="flex min-w-0 items-start gap-2">
         <StatusPill tone={KIND[kind].tone} className="shrink-0">{KIND[kind].label}</StatusPill>
-        <span className="min-w-0 text-ink">{name}{detail && <span className="block text-xs text-muted">{detail}</span>}</span>
+        <span className="min-w-0 text-ink">{name}{detail && <span className="block text-xs text-muted">{detail}</span>}
+          {fieldTexts(x.fields).map((t) => <span key={t} className="block break-words text-xs text-muted">{t}</span>)}
+        </span>
       </span>
       <span className="tabular-nums text-ink sm:whitespace-nowrap sm:text-right">
-        {kind === "changed" ? `${formatBaht(x.old_amount)} → ${formatBaht(x.new_amount)}` : signed((x.new_amount ?? 0) - (x.old_amount ?? 0))}
+        {kind === "changed" ? (Number(x.old_amount) === Number(x.new_amount) ? `${formatBaht(x.new_amount)} (เท่าเดิม)` : `${formatBaht(x.old_amount)} → ${formatBaht(x.new_amount)}`) : signed((x.new_amount ?? 0) - (x.old_amount ?? 0))}
       </span>
     </li>
   );
@@ -89,6 +107,25 @@ export function BudgetChanges({ d, title, sub, incomplete }: { d: BudgetDiff; ti
             </div>
           ))}
         </dl>
+        {d.quotes.length + d.sets.length + d.warnings.length > 0 && (
+          <>
+            <h3 className="mb-1.5 mt-4 text-sm font-bold text-ink">เอกสารและเรื่องที่ต้องตรวจ</h3>
+            <ul className="divide-y divide-line rounded-[11px] border border-line text-sm text-ink [&>li]:flex [&>li]:items-start [&>li]:gap-2 [&>li]:px-4 [&>li]:py-3" data-testid="budget-other">
+              {d.quotes.map((x) => (
+                <li key={x.series_id}><StatusPill tone="warning" className="shrink-0">เปลี่ยน</StatusPill><span className="min-w-0">ใบเสนอราคา {x.series_name}: {x.old_doc_no} Rev.{x.old_revision_no} → {x.new_doc_no} Rev.{x.new_revision_no}</span></li>
+              ))}
+              {d.sets.map((x) => (
+                <li key={x.set_id}><StatusPill tone={KIND[x.kind].tone} className="shrink-0">{KIND[x.kind].label}</StatusPill><span className="min-w-0">ชุดเทียบราคา {x.name}</span></li>
+              ))}
+              {d.warnings.map((w, i) => (
+                <li key={`w${i}`}>
+                  <StatusPill tone={w.kind === "added" ? "warning" : "gray"} className="shrink-0">{w.kind === "added" ? "คำเตือนใหม่" : "คำเตือนที่หมดไป"}</StatusPill>
+                  <span className="min-w-0">{warningText(w, new Map([[w.line_id!, { item_code: w.line_item_code, description: w.line_description ?? "" }]]), new Map([[w.cost_id!, { description: w.cost_description ?? "" }]]))}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         {d.costs.length > 0 && (
           <>
             <h3 className="mb-1.5 mt-4 text-sm font-bold text-ink">ต้นทุน</h3>
