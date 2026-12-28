@@ -34,9 +34,10 @@ type Customer = {
   created_at: string;
 };
 
-// one grid for the header and every row: stacked card on mobile, table-like from md up
+// one grid for the header and every row: stacked card on phones and tablets, table-like from lg up (the
+// sidebar leaves too little room before that); the type column is always as wide as its badge
 const COLS =
-  "md:grid md:grid-cols-[minmax(0,2.2fr)_minmax(0,0.9fr)_minmax(0,1.6fr)_72px_72px_72px_48px] md:items-center md:gap-4";
+  "lg:grid lg:grid-cols-[minmax(0,2.2fr)_minmax(112px,0.9fr)_minmax(0,1.6fr)_56px_56px_56px_40px] lg:items-center lg:gap-3 xl:gap-4";
 
 const field =
   "h-12 rounded-[9px] border border-[#d5dee7] bg-white px-3 text-base text-ink md:h-10 md:px-2.5 md:text-sm focus:outline-none focus:ring-[3px] focus:ring-[#9dd8f4]";
@@ -208,29 +209,29 @@ export default async function CustomersPage(
               </div>
               <ul>
                 {shown.map((c) => (
-                  <li key={c.id} className="border-t border-line first:border-t-0 md:first:border-t">
+                  <li key={c.id} className="border-t border-line first:border-t-0 lg:first:border-t">
                     <Link
                       href={`/customers/${encodeURIComponent(c.name)}`}
                       className={`block px-4 py-3.5 hover:bg-[#f0f8fc] active:bg-[#e7f4fc] ${COLS}`}
                     >
-                      <div className="flex items-start justify-between gap-3 md:block">
+                      <div className="flex items-start justify-between gap-3 lg:block">
                         <div className="min-w-0">
-                          <p className="break-words font-semibold text-ink md:text-sm">{displayCustomerName(c.name)}</p>
+                          <p className="break-words font-semibold text-ink lg:text-sm">{displayCustomerName(c.name)}</p>
                           {c.notes && <p className="mt-0.5 truncate text-xs text-muted">{c.notes}</p>}
                         </div>
-                        <StatusPill tone={c.customer_type === "individual" ? "info" : "gray"} className="md:hidden">
+                        <StatusPill tone={c.customer_type === "individual" ? "info" : "gray"} className="lg:hidden">
                           {CUSTOMER_TYPE_LABEL[c.customer_type]}
                         </StatusPill>
                       </div>
-                      <div className="hidden md:block">
+                      <div className="hidden lg:block">
                         <StatusPill tone={c.customer_type === "individual" ? "info" : "gray"}>
                           {CUSTOMER_TYPE_LABEL[c.customer_type]}
                         </StatusPill>
                       </div>
-                      <div className="mt-1.5 min-w-0 text-xs text-muted md:mt-0 md:text-sm">
+                      <div className="mt-1.5 min-w-0 text-xs text-muted lg:mt-0 lg:text-sm">
                         {c.contact_person || c.phone ? (
                           <>
-                            <p className="truncate md:text-ink">{c.contact_person ?? "-"}</p>
+                            <p className="truncate lg:text-ink">{c.contact_person ?? "-"}</p>
                             {c.phone && <p className="truncate tabular-nums">{c.phone}</p>}
                           </>
                         ) : (
@@ -238,13 +239,13 @@ export default async function CustomersPage(
                         )}
                       </div>
                       {/* mobile: one line of counts; desktop: three right-aligned columns */}
-                      <p className="mt-1.5 text-xs text-muted md:hidden">
+                      <p className="mt-1.5 text-xs text-muted lg:hidden">
                         {c.projectCount} โปรเจกต์ · {c.saleCount} รายการขาย · {c.warrantyCount} ประกัน
                       </p>
                       <Count n={c.projectCount} />
                       <Count n={c.saleCount} />
                       <Count n={c.warrantyCount} />
-                      <span className={`hidden md:block md:text-right ${linkText}`}>เปิด</span>
+                      <span className={`hidden lg:block lg:text-right ${linkText}`}>เปิด</span>
                     </Link>
                   </li>
                 ))}
@@ -276,5 +277,5 @@ export default async function CustomersPage(
 }
 
 function Count({ n }: { n: number }) {
-  return <p className={`hidden text-right text-sm tabular-nums md:block ${n ? "font-semibold text-ink" : "text-[#9aa6b4]"}`}>{n}</p>;
+  return <p className={`hidden text-right text-sm tabular-nums lg:block ${n ? "font-semibold text-ink" : "text-[#9aa6b4]"}`}>{n}</p>;
 }
