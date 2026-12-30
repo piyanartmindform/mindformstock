@@ -9,6 +9,8 @@ import { formatBaht, formatQty } from "@/lib/quotations";
 import { formatMoney } from "@/lib/supplierQuotes";
 import { COST_SOURCE_LABEL, LINE_STATUS, compareOptions, lineName, warningText, type BudgetPreview, type Costing, type ProjectCost, type SalesLine } from "@/lib/costing";
 import { EmptyState, Panel, StatCard, StatusPill, btnPrimary, btnSecondary, linkText } from "../../ui";
+import { MovePurchases } from "../purchasing/MovePurchases";
+import { useCommand } from "../purchasing/useCommand";
 import { BudgetBox } from "./budget/BudgetBox";
 
 const LINE_COLS = "md:grid-cols-[minmax(0,2.2fr)_120px_120px_120px_minmax(150px,1fr)]";
@@ -25,6 +27,7 @@ export function ProjectCosts({ projectId, costing: c, budget, recordedSupplierQu
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const removal = useCommand(); // removing a cost that was ordered also moves its PO lines
   const base = `/projects/${projectId}/costs`;
   const lineOf = new Map(c.lines.map((l) => [l.line_id, l]));
   const costOf = new Map(c.costs.map((x) => [x.id, x]));
@@ -43,12 +46,20 @@ export function ProjectCosts({ projectId, costing: c, budget, recordedSupplierQu
     setReason("");
     router.refresh();
   }
+  async function remove(id: string, moves: Record<string, unknown>[]) {
+    if (!(await removal.run("move_purchases_and_remove_cost", { p_id: id, p_reason: reason.trim(), p_cost_revision: c.cost_revision, p_moves: moves }))) return;
+    setAsking(null);
+    setReason("");
+    router.refresh();
+  }
   const setCheck = (l: SalesLine, complete: boolean, why: string | null = null) =>
     run("set_cost_line_check", { p_project_id: projectId, p_line_id: l.line_id, p_quotation_id: l.quotation_id, p_cost_revision: c.cost_revision, p_complete: complete, p_reason: why });
   function ask(kind: "check" | "remove", id: string) {
     setAsking({ kind, id });
     setReason("");
     setError("");
+    removal.setError("");
+    removal.setToMove([]);
   }
 
   const reasonForm = (label: string, button: string, submit: () => void) => (
@@ -65,7 +76,7 @@ export function ProjectCosts({ projectId, costing: c, budget, recordedSupplierQu
       <input id="cost-reason" autoFocus value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} className={`${control} mt-1`} />
       {error && <p role="alert" className="mt-1 text-sm text-[#b2433d]">{error}</p>}
       <div className="mt-2 flex gap-2">
-        <button type="submit" disabled={busy} className={btnPrimary}>{button}</button>
+        <button type="submit" disabled={busy || removal.busy} className={btnPrimary}>{button}</button>
         <button type="button" onClick={() => { setAsking(null); setError(""); }} className={btnSecondary}>ไม่ใช่ตอนนี้</button>
       </div>
     </form>
@@ -302,7 +313,15 @@ export function ProjectCosts({ projectId, costing: c, budget, recordedSupplierQu
                       </button>
                     </div>
                     {asking?.kind === "remove" && asking.id === x.id &&
-                      reasonForm("เหตุผลที่นำต้นทุนนี้ออก * (ประวัติยังเก็บไว้)", "นำออก", () => run("remove_project_cost", { p_id: x.id, p_reason: reason.trim(), p_cost_revision: c.cost_revision }))}
+                      reasonForm("เหตุผลที่นำต้นทุนนี้ออก * (ประวัติยังเก็บไว้)", "นำออก", () => remove(x.id, []))}
+                    {asking?.kind === "remove" && asking.id === x.id && (removal.error || removal.toMove.length > 0) && (
+                      <div className="space-y-2 md:col-span-full">
+                        {removal.error && <p role="alert" className="text-sm text-[#b2433d]">{removal.error}</p>}
+                        {removal.toMove.length > 0 && (
+                          <MovePurchases lines={removal.toMove} targets={c.costs.filter((y) => y.counted && y.id !== x.id)} busy={removal.busy} onSubmit={(moves) => (reason.trim() ? remove(x.id, moves) : setError("กรุณาระบุเหตุผล"))} onCancel={() => { setAsking(null); removal.setToMove([]); }} />
+                        )}
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>

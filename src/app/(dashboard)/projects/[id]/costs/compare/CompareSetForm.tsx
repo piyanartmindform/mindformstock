@@ -3,10 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
-import { friendlyDbError } from "@/lib/projects";
 import { formatBaht } from "@/lib/quotations";
 import { COST_SOURCE_LABEL, lineName, type Costing } from "@/lib/costing";
+import { MovePurchases } from "../../purchasing/MovePurchases";
+import { useCommand } from "../../purchasing/useCommand";
 import { Panel, PanelHead, btnPrimary, btnSecondary } from "../../../ui";
 
 const control =
@@ -20,8 +20,7 @@ export function CompareSetForm({ projectId, costing, setId, initialName, initial
   const [name, setName] = useState(initialName);
   const [members, setMembers] = useState<Record<string, number>>(initialMembers);
   const [picked, setPicked] = useState<string>(String(costing.sets.find((s) => s.id === setId)?.chosen_option ?? ""));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { run, busy, error, setError, toMove, setToMove } = useCommand();
   const costs = costing.costs.filter((x) => !x.compare_set_id || x.compare_set_id === setId);
   const nos = Array.from(new Set(Object.values(members))).sort((a, b) => a - b);
   // a single option is the cost already in use, so it stays counted; from two on the admin says which
@@ -33,29 +32,28 @@ export function CompareSetForm({ projectId, costing, setId, initialName, initial
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    await save([]);
+  }
+  // moves: where the lines already ordered go, when their cost is no longer counted after this
+  async function save(moves: Record<string, unknown>[]) {
     if (!name.trim()) return setError("กรุณาตั้งชื่อชุดเทียบราคา");
     if (!setId && nos.length === 0) return setError("กรุณาเลือกต้นทุนอย่างน้อย 1 รายการ แล้วกำหนดว่าเป็นทางไหน");
-    setBusy(true);
-    setError("");
-    const { data, error: e2 } = await createClient().rpc("save_cost_set", {
+    const saved = await run("move_purchases_and_save_cost_set", {
       p_project_id: projectId,
       p_set_id: setId ?? null,
       p_cost_revision: costing.cost_revision,
       p_name: name.trim(),
       p_members: Object.entries(members).map(([cost_id, option_no]) => ({ cost_id, option_no })),
       p_chosen: chosen,
+      p_moves: moves,
     });
-    if (e2) {
-      setBusy(false);
-      return setError(friendlyDbError(e2));
-    }
-    router.push(nos.length ? `/projects/${projectId}/costs/compare/${(data as { id: string }).id}` : `/projects/${projectId}?tab=cost`);
+    if (!saved) return;
+    router.push(nos.length ? `/projects/${projectId}/costs/compare/${saved.id}` : `/projects/${projectId}?tab=cost`);
     router.refresh();
   }
 
   return (
-    <form onSubmit={submit} onChange={() => setError("")} className="space-y-4" noValidate>
+    <form onSubmit={submit} onChange={(e) => { setError(""); if (!(e.target as HTMLElement).closest("[data-testid=move-purchases]")) setToMove([]); }} className="space-y-4" noValidate>
       <Panel>
         <PanelHead title="ต้นทุนที่เป็นทางเลือกแทนกัน" sub="ของเดียวกันจากคนละเจ้า ให้เป็นคนละทาง · รายการที่ต้องซื้อด้วยกัน ให้เป็นทางเดียวกัน" />
         <div className="mb-4 max-w-md">
@@ -107,6 +105,9 @@ export function CompareSetForm({ projectId, costing, setId, initialName, initial
         {setId && nos.length === 0 && <p className="mt-2 text-sm text-[#8f5c05]">ไม่เหลือต้นทุนในชุด ชุดนี้จะถูกปิด และต้นทุนทุกรายการจะนับรวมตามปกติ</p>}
       </Panel>
       {error && <p role="alert" className="rounded-[10px] border border-[#f3c9c5] bg-[#fdebe9] px-4 py-3 text-sm text-[#9b2f29]">{error}</p>}
+      {toMove.length > 0 && (
+        <MovePurchases lines={toMove} targets={costing.costs.filter((x) => (x.id in members ? members[x.id] === chosen : x.counted || x.compare_set_id === setId))} busy={busy} onSubmit={save} onCancel={() => { setToMove([]); setError(""); }} />
+      )}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Link href={setId ? `/projects/${projectId}/costs/compare/${setId}` : `/projects/${projectId}?tab=cost`} className={btnSecondary}>ยกเลิก</Link>
         <button type="submit" disabled={busy} aria-busy={busy} className={btnPrimary}>{busy ? "กำลังบันทึก…" : "บันทึกชุดเทียบราคา"}</button>

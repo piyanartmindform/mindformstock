@@ -20,6 +20,8 @@ import {
   IMPORTABLE,
   checkFile,
   formatBytes,
+  isCostDoc,
+  isImportableType,
   sha256Hex,
   storagePath,
   type DocKind,
@@ -122,7 +124,7 @@ export function ProjectDocuments({
         size_bytes: file.size,
         sha256: sha,
         doc_type: docType,
-        quotation_id: docType === "supplier_quote" ? null : quoteId || null,
+        quotation_id: isCostDoc(docType) ? null : quoteId || null,
         note: note.trim() || null,
       }),
     });
@@ -178,7 +180,7 @@ export function ProjectDocuments({
             </select>
             <p id="doc-type-hint" className="text-xs text-muted">{DOC_TYPE_HINT[docType]}</p>
           </div>
-          {docType !== "supplier_quote" && (
+          {!isCostDoc(docType) && (
             <div className="flex min-w-0 flex-col gap-1">
               <label htmlFor="doc-quote" className={label}>เกี่ยวกับใบเสนอราคาขาย</label>
               <select id="doc-quote" value={quoteId} onChange={(e) => setQuoteId(e.target.value)} className={control}>
@@ -279,6 +281,8 @@ function DocItem({
   const [busy, setBusy] = useState(false);
   const isArchived = !!doc.archived_at;
   const isSupplier = doc.doc_type === "supplier_quote";
+  const isCost = isCostDoc(doc.doc_type);
+  const importable = isImportableType(doc.doc_type);
   const importHref = `/projects/${projectId}/documents/${doc.id}/import`;
   const importLabel = isSupplier ? "นำเข้าเป็นราคา Supplier" : "นำเข้าเป็นใบเสนอราคาขาย";
   const hasImports = !!doc.quotation || (doc.supplier_quotes ?? []).length > 0;
@@ -300,7 +304,7 @@ function DocItem({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <StatusPill tone={doc.file_kind === "xlsx" || doc.file_kind === "csv" ? "info" : "gray"}>{DOC_KIND_LABEL[doc.file_kind]}</StatusPill>
-            {isSupplier && <StatusPill tone="warning">ต้นทุน · Supplier</StatusPill>}
+            {isCost && <StatusPill tone="warning">ต้นทุน · Supplier</StatusPill>}
             <p className="min-w-0 break-all font-semibold text-ink">{doc.file_name}</p>
           </div>
           <p className="mt-1 text-sm text-muted">
@@ -350,15 +354,15 @@ function DocItem({
           {hasImports && (
             <Link href={`/projects/${projectId}/documents/${doc.id}/review`} className={btnSecondary}>ตรวจกับต้นฉบับ</Link>
           )}
-          {!isArchived && IMPORTABLE.includes(doc.file_kind) && (
+          {!isArchived && importable && IMPORTABLE.includes(doc.file_kind) && (
             <Link href={importHref} className={btnPrimary}>{importLabel}</Link>
           )}
-          {!isArchived && AI_READABLE.includes(doc.file_kind) && aiEnabled && (
+          {!isArchived && importable && AI_READABLE.includes(doc.file_kind) && aiEnabled && (
             <Link href={importHref} className={btnPrimary}>อ่านข้อมูลเพื่อนำเข้า</Link>
           )}
           {!isArchived && (
             <>
-              {!isSupplier && (
+              {!isCost && (
                 <button type="button" onClick={() => setMode(mode === "link" ? null : "link")} className={btnSecondary} aria-expanded={mode === "link"}>
                   ผูกใบเสนอราคาขาย
                 </button>
@@ -378,10 +382,10 @@ function DocItem({
           )}
         </div>
       </div>
-      {AI_READABLE.includes(doc.file_kind) && !isArchived && !aiEnabled && (
+      {importable && AI_READABLE.includes(doc.file_kind) && !isArchived && !aiEnabled && (
         <p className="mt-2 text-xs text-muted">อ่านข้อมูลจาก PDF/รูปด้วย AI: ปิดอยู่ (Admin เปิดได้ที่ ตั้งค่า › AI อ่านเอกสาร) — ตอนนี้เก็บไฟล์ไว้ดูประกอบได้</p>
       )}
-      {doc.file_kind === "json" && !isArchived && (
+      {importable && doc.file_kind === "json" && !isArchived && (
         <p className="mt-2 text-xs text-muted">นำเข้า JSON จะเปิดใช้เมื่อได้ไฟล์ตัวอย่างจาก Quotation Builder — ตอนนี้เก็บไฟล์ไว้ก่อน</p>
       )}
 

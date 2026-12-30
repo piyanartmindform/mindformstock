@@ -13,7 +13,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { friendlyDbError } from "@/lib/projects";
-import { AI_READABLE, DOCS_BUCKET, type DocKind, type DocType } from "@/lib/documents";
+import { AI_READABLE, DOCS_BUCKET, isImportableType, type DocKind, type DocType } from "@/lib/documents";
 import { MOCK_MODEL, allowedAiModes, mockExtraction } from "@/lib/aiExtract";
 import { aiReadMode } from "@/lib/aiGate";
 import { buildRequest, countPdfPages, readWithOpenAI, readerModel, reserveUsd } from "@/lib/aiOpenAI";
@@ -45,6 +45,7 @@ export async function POST(req: NextRequest) {
     .maybeSingle<{ id: string; file_name: string; file_kind: DocKind; doc_type: DocType; archived_at: string | null; storage_path: string; mime_type: string }>();
   if (!doc) return fail("ไม่พบเอกสาร", 404);
   if (doc.archived_at) return fail("เอกสารนี้ถูกเก็บถาวร นำกลับมาก่อนจึงอ่านข้อมูลได้", 400);
+  if (!isImportableType(doc.doc_type)) return fail("ใบสั่งซื้อและบิล Supplier เก็บเป็นไฟล์เท่านั้น ไม่อ่านด้วย AI", 400);
   if (!AI_READABLE.includes(doc.file_kind)) return fail("อ่านข้อมูลอัตโนมัติได้เฉพาะ PDF หรือรูปภาพ", 400);
 
   if (mode === "mock") {

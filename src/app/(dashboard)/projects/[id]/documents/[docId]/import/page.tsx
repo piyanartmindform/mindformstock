@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUserRole } from "@/lib/auth";
-import { AI_READABLE, DOCS_BUCKET, IMPORTABLE, type DocKind, type DocType } from "@/lib/documents";
+import { AI_READABLE, DOCS_BUCKET, IMPORTABLE, isImportableType, type DocKind, type DocType } from "@/lib/documents";
 import { isAiResult, type AiResult } from "@/lib/aiExtract";
 import { aiReadMode } from "@/lib/aiGate";
 import { countPdfPages, readerModel, reserveUsd, typicalUsdPerPage } from "@/lib/aiOpenAI";
@@ -39,7 +39,7 @@ export default async function ImportDocumentPage(props: { params: Promise<{ id: 
   const isSheet = !!doc && IMPORTABLE.includes(doc.file_kind);
   const readMode = doc && AI_READABLE.includes(doc.file_kind) ? await aiReadMode(supabase) : "off";
   const isReadable = readMode !== "off";
-  if (!doc || doc.project_id !== project.id || doc.archived_at || !(isSheet || isReadable)) redirect(back);
+  if (!doc || doc.project_id !== project.id || doc.archived_at || !isImportableType(doc.doc_type) || !(isSheet || isReadable)) redirect(back);
 
   const purpose = doc.doc_type === "supplier_quote" ? "supplier" : "sales";
   const heading = (

@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { DOCS_BUCKET, EXT_FOR_MIME, MAX_DOC_BYTES, storagePath } from "@/lib/documents";
+import { DOCS_BUCKET, DOC_TYPE_LABEL, EXT_FOR_MIME, MAX_DOC_BYTES, isCostDoc, storagePath, type DocType } from "@/lib/documents";
 import { friendlyDbError } from "@/lib/projects";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,7 +27,8 @@ export async function POST(req: NextRequest) {
     return fail("ข้อมูลไฟล์ไม่ถูกต้อง", 400);
   if (b.quotation_id != null && !UUID.test(b.quotation_id)) return fail("ข้อมูลไฟล์ไม่ถูกต้อง", 400);
 
-  const docType = b.doc_type === "other" || b.doc_type === "supplier_quote" ? b.doc_type : "sales_quote";
+  if (b.doc_type != null && !(typeof b.doc_type === "string" && Object.hasOwn(DOC_TYPE_LABEL, b.doc_type))) return fail("ประเภทเอกสารไม่ถูกต้อง", 400);
+  const docType: DocType = b.doc_type ?? "sales_quote";
 
   const path = storagePath(b.project_id, sha, ext);
   const { data: blob, error: dlError } = await supabase.storage.from(DOCS_BUCKET).download(path);
@@ -47,8 +48,8 @@ export async function POST(req: NextRequest) {
     p_size_bytes: size,
     p_sha256: sha,
     p_doc_type: docType,
-    // a supplier quotation is a cost: never filed under a sales quotation (the database refuses it too)
-    p_quotation_id: docType === "supplier_quote" ? null : (b.quotation_id ?? null),
+    // a paper of our costs is never filed under a sales quotation (the database refuses it too)
+    p_quotation_id: isCostDoc(docType) ? null : (b.quotation_id ?? null),
     p_note: typeof b.note === "string" ? b.note : null,
   });
   if (error) return fail(friendlyDbError(error), 400);

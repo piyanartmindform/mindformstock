@@ -3,17 +3,17 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
-import { friendlyDbError } from "@/lib/projects";
 import { formatBaht, formatQty } from "@/lib/quotations";
 import { formatMoney } from "@/lib/supplierQuotes";
 import { compareOptions, lineName, type CompareSet, type Costing } from "@/lib/costing";
+import { MovePurchases } from "../../../purchasing/MovePurchases";
+import { useCommand } from "../../../purchasing/useCommand";
 import { StatusPill, btnPrimary, btnSecondary, linkText } from "../../../../ui";
 
 export function CompareOptions({ projectId, costing, set }: { projectId: string; costing: Costing; set: CompareSet }) {
   const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const { run, busy, error, setError, toMove, setToMove } = useCommand();
+  const [wanted, setWanted] = useState(0); // the option whose choice waits for the ordered lines to be moved
   const options = compareOptions(set, costing.costs);
   const current = options.find((o) => o.no === set.chosen_option);
   const lowest = Math.min(...options.map((o) => o.total));
@@ -22,20 +22,19 @@ export function CompareOptions({ projectId, costing, set }: { projectId: string;
   const lineOf = new Map(costing.lines.map((l) => [l.line_id, l]));
   const addHref = (no: number) => `/projects/${projectId}/costs/new?source=supplier&set=${set.id}&option=${no}`;
 
-  async function choose(no: number) {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    const { error: e } = await createClient().rpc("choose_cost_option", { p_set_id: set.id, p_cost_revision: costing.cost_revision, p_option: no });
-    setBusy(false);
-    if (e) return setError(friendlyDbError(e));
-    router.refresh();
+  async function choose(no: number, moves: Record<string, unknown>[] = []) {
+    setWanted(no);
+    if (!moves.length) setToMove([]);
+    if (await run("move_purchases_and_choose_option", { p_set_id: set.id, p_cost_revision: costing.cost_revision, p_option: no, p_moves: moves })) router.refresh();
   }
 
   return (
     <div className="space-y-4">
       {!current && <p className="rounded-[10px] border border-[#f1d9a6] bg-[#fff8e8] px-4 py-3 text-sm text-[#6b4a07]">ยังไม่ได้เลือกราคา — ชุดนี้ยังไม่รวมในต้นทุน และโปรเจกต์ยังไม่ครบ</p>}
       {error && <p role="alert" className="rounded-[10px] border border-[#f3c9c5] bg-[#fdebe9] px-4 py-3 text-sm text-[#9b2f29]">{error}</p>}
+      {toMove.length > 0 && (
+        <MovePurchases key={wanted} lines={toMove} targets={costing.costs.filter((x) => (x.compare_set_id === set.id ? x.option_no === wanted : x.counted))} busy={busy} onSubmit={(moves) => choose(wanted, moves)} onCancel={() => { setToMove([]); setError(""); }} />
+      )}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {options.map((o) => {
           const on = o.no === set.chosen_option;

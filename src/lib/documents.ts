@@ -5,7 +5,7 @@ export const DOCS_BUCKET = "project-docs";
 export const MAX_DOC_BYTES = 20 * 1024 * 1024;
 
 export type DocKind = "pdf" | "xlsx" | "csv" | "json" | "image";
-export type DocType = "sales_quote" | "supplier_quote" | "other";
+export type DocType = "sales_quote" | "supplier_quote" | "purchase_order" | "supplier_bill" | "other";
 
 type FileRule = { mime: string; kind: DocKind; ext: string };
 // by file extension; the mime type we send is ours, not the browser's guess (Windows reports CSV as Excel)
@@ -33,14 +33,22 @@ export const DOC_KIND_LABEL: Record<DocKind, string> = {
 export const DOC_TYPE_LABEL: Record<DocType, string> = {
   sales_quote: "ใบเสนอราคาขาย",
   supplier_quote: "ใบเสนอราคาจาก Supplier",
+  purchase_order: "ใบสั่งซื้อ (PO)",
+  supplier_bill: "บิล / ใบกำกับภาษีจาก Supplier",
   other: "เอกสารอื่น",
 };
 // what the type means, shown where it is chosen (supplier prices are costs: never part of the project's sales value)
 export const DOC_TYPE_HINT: Record<DocType, string> = {
   sales_quote: "ราคาที่เราเสนอลูกค้า — นำเข้าเป็นใบเสนอราคาขายได้",
   supplier_quote: "ราคาที่ Supplier เสนอเรา (ต้นทุน) — ไม่นับรวมในมูลค่างานขาย",
+  purchase_order: "ใบสั่งซื้อที่ออกนอกระบบ — เลือกใช้ได้ตอนบันทึกใบสั่งซื้อในแท็บจัดซื้อ",
+  supplier_bill: "เก็บไว้เป็นหลักฐาน — ยังไม่นับเป็นต้นทุนจริง",
   other: "แบบ รูปหน้างาน หรือเอกสารประกอบ",
 };
+// papers of our costs: never linked to a sales quotation (the database refuses it too)
+export const isCostDoc = (t: DocType) => t === "supplier_quote" || t === "purchase_order" || t === "supplier_bill";
+// only prices are imported or read by AI; a purchase order or bill is kept as a file
+export const isImportableType = (t: DocType) => t !== "purchase_order" && t !== "supplier_bill";
 export const IMPORTABLE: DocKind[] = ["xlsx", "csv"];
 // PDF/photo: read into a table first (Phase 2C: mock reader only, real AI after owner approval)
 export const AI_READABLE: DocKind[] = ["pdf", "image"];

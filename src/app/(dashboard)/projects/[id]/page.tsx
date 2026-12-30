@@ -17,6 +17,8 @@ import { SUPPLIER_QUOTE_STATUS_LABEL, SUPPLIER_QUOTE_STATUS_TONE, formatMoney, t
 import { aiReadMode } from "@/lib/aiGate";
 import type { BudgetPreview, Costing } from "@/lib/costing";
 import { ProjectCosts } from "./costs/ProjectCosts";
+import type { Purchasing } from "@/lib/purchasing";
+import { ProjectPurchasing } from "./purchasing/ProjectPurchasing";
 import { ProjectDocuments, type DocRow } from "./documents/ProjectDocuments";
 import { PageHeading, StatCard, Panel, PanelHead, StatusPill, EmptyState, RowTable, Row, btnPrimary, btnSecondary, linkText } from "../ui";
 
@@ -30,6 +32,7 @@ const TABS = [
   ["quotes", "ใบเสนอราคา"], // admin only (sales)
   ["supplier", "ราคา Supplier"], // admin only (costs, never counted as sales value)
   ["cost", "ต้นทุนและกำไร"], // admin only (estimates; Phase 3A)
+  ["purchasing", "จัดซื้อ"], // admin only (costs; Phase 3B)
   ["documents", "เอกสาร"], // admin only
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -65,7 +68,7 @@ export default async function ProjectDetailPage(
   if (!project) notFound();
 
   const isAdmin = role === "admin";
-  const tabs = TABS.filter(([k]) => !["quotes", "supplier", "cost", "documents"].includes(k) || isAdmin);
+  const tabs = TABS.filter(([k]) => !["quotes", "supplier", "cost", "purchasing", "documents"].includes(k) || isAdmin);
   const tab: Tab = tabs.some(([k]) => k === searchParams.tab) ? (searchParams.tab as Tab) : "overview";
   const status = project.status as ProjectStatus;
   const isOpen = OPEN_PROJECT_STATUSES.includes(status);
@@ -121,6 +124,7 @@ export default async function ProjectDetailPage(
     tab === "cost"
       ? await Promise.all([supabase.rpc("get_project_costing", { p_project_id: project.id }), supabase.rpc("get_budget_preview", { p_project_id: project.id })])
       : [null, null];
+  const purchasingRes = tab === "purchasing" ? await supabase.rpc("get_project_purchasing", { p_project_id: project.id }) : null;
   const supplierQuotes = (supplierRes?.data ?? []) as any[];
   const docs = (docsRes?.data ?? []) as unknown as DocRow[];
   const quotes = (quotesRes?.data ?? []) as any[];
@@ -150,6 +154,7 @@ export default async function ProjectDetailPage(
     quotes: series.length,
     supplier: supplierQuotes.filter((x) => x.status !== "void" && x.status !== "superseded").length,
     cost: null,
+    purchasing: null,
     documents: docs.filter((d) => !d.archived_at).length,
   };
 
@@ -261,6 +266,15 @@ export default async function ProjectDetailPage(
             recordedSupplierQuotes={supplierQuotes.filter((x) => x.status === "recorded").length}
             saved={searchParams.costSaved === "1"}
           />
+        ))}
+
+      {tab === "purchasing" &&
+        (purchasingRes?.error || !purchasingRes?.data ? (
+          <p role="alert" className="rounded-[10px] border border-[#f3c9c5] bg-[#fdebe9] px-4 py-3 text-sm text-[#9b2f29]">
+            โหลดข้อมูลจัดซื้อไม่สำเร็จ — ลองรีเฟรชหน้าอีกครั้ง
+          </p>
+        ) : (
+          <ProjectPurchasing projectId={project.id} data={purchasingRes.data as Purchasing} />
         ))}
 
       {tab === "overview" && (
