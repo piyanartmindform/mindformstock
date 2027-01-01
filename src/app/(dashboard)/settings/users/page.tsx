@@ -18,6 +18,10 @@ export default async function UsersPage() {
     .select("*")
     .order("created_at", { ascending: true });
 
+  const { data: allowlist, error: allowlistError } = await adminClient.from("mf_authorized_users").select("user_id");
+  if (allowlistError) throw new Error("โหลดรายชื่อผู้มีสิทธิ์ไม่สำเร็จ");
+  const allowedIds = new Set(allowlist.map((a) => a.user_id));
+
   const { data: authUsers } = await adminClient.auth.admin.listUsers({ perPage: 1000 });
   const emailById = new Map(authUsers?.users.map((u) => [u.id, u.email ?? ""]));
 
@@ -27,6 +31,7 @@ export default async function UsersPage() {
     full_name: p.full_name,
     created_at: p.created_at,
     email: emailById.get(p.id) ?? "",
+    allowed: allowedIds.has(p.id),
   }));
 
   return (

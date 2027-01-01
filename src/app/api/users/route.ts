@@ -45,10 +45,16 @@ export async function POST(req: NextRequest) {
 
   const { error: profileError } = await adminClient
     .from("profiles_mf")
-    .insert({ id: created.user.id, role, full_name: full_name || null });
-  if (profileError) {
+    // upsert: the sign-up trigger (handle_new_user) has already made a staff profile for this account
+    .upsert({ id: created.user.id, role, full_name: full_name || null });
+  // without this row the account can sign in but the database shows it nothing
+  const { error: accessError } = profileError
+    ? { error: null }
+    : await adminClient.from("mf_authorized_users").insert({ user_id: created.user.id, note: `added in the app by ${admin.id}` });
+  const saveError = profileError ?? accessError;
+  if (saveError) {
     await adminClient.auth.admin.deleteUser(created.user.id);
-    return NextResponse.json({ error: profileError.message }, { status: 400 });
+    return NextResponse.json({ error: saveError.message }, { status: 400 });
   }
 
   return NextResponse.json({
@@ -56,6 +62,7 @@ export async function POST(req: NextRequest) {
     email: created.user.email,
     full_name: full_name || null,
     role,
+    allowed: true,
     created_at: created.user.created_at,
   });
 }

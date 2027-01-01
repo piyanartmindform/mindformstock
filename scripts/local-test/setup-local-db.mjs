@@ -79,4 +79,7 @@ for (const [role, u] of Object.entries(FAKE_USERS)) {
 }
 
 local("supabase/local/seed.sql");
+// Production has this trigger (every new account gets a staff profile). It sits on auth.users, so the dump of the
+// public schema above does not bring it. Last, because the fake accounts get their profiles from the seed.
+local("(sign-up trigger)", "drop trigger if exists on_auth_user_created_mf on auth.users; create trigger on_auth_user_created_mf after insert on auth.users for each row execute function public.handle_new_user();");
 console.log("\nLocal test DB ready. Next: node scripts/local-test/dev-local.mjs, then npm run test:e2e");
