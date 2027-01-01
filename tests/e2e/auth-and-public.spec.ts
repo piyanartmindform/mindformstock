@@ -1,7 +1,7 @@
 // Behaviour that depends on the framework itself: route protection, sign-in links, and fresh data on the public
 // warranty page. LOCAL Supabase + invented data only.
 import { expect } from "@playwright/test";
-import { ADMIN, login, test } from "./helpers";
+import { ADMIN, STAFF, login, test } from "./helpers";
 import { localChange } from "./localDb";
 
 test("a visitor is sent to the login page; a signed-in user is sent away from it", async ({ page }) => {
@@ -12,6 +12,42 @@ test("a visitor is sent to the login page; a signed-in user is sent away from it
   await login(page, ADMIN);
   await page.goto("/login");
   expect(new URL(page.url()).pathname).toBe("/");
+});
+
+test("an account without access is told so instead of seeing empty pages, and can pick another one", async ({ page }) => {
+  const staff = "(select id from auth.users where email = 'staff@mindform.test')";
+  localChange(`delete from mf_authorized_users where user_id = ${staff}`);
+  try {
+    await login(page, STAFF);
+    for (const path of ["/", "/products", "/projects", "/settings/users"]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { name: "บัญชีนี้ไม่มีสิทธิ์ใช้งาน" }), path).toBeVisible();
+      await expect(page.getByText(STAFF), path).toBeVisible();
+      await expect(page.getByText("สินค้าทั้งหมด"), path).toHaveCount(0);
+      await expect(page.getByRole("navigation"), path).toHaveCount(0);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/no-access-${test.info().project.name}.png` });
+
+    // leaving and coming in with an authorized account shows the normal pages
+    await page.getByRole("button", { name: "ออกจากระบบ" }).click();
+    await page.waitForURL("**/login");
+    await login(page, ADMIN);
+    await expect(page.getByText("สินค้าทั้งหมด")).toBeVisible();
+
+    // "another Google account" asks Google to offer the choice (Google itself is not contacted here)
+    await page.context().clearCookies();
+    await login(page, STAFF);
+    await page.route("**/auth/v1/authorize**", (r) => r.fulfill({ body: "google" }));
+    const asked = page.waitForRequest("**/auth/v1/authorize**");
+    await page.getByRole("button", { name: "เลือกบัญชี Google อื่น" }).click();
+    const q = new URL((await asked).url()).searchParams;
+    expect(q.get("provider")).toBe("google");
+    expect(q.get("prompt")).toBe("select_account");
+    expect(new URL(q.get("redirect_to")!).pathname).toBe("/auth/callback");
+  } finally {
+    localChange(`insert into mf_authorized_users (user_id, note) select id, 'local test staff' from auth.users where email = 'staff@mindform.test' on conflict do nothing`);
+  }
 });
 
 test("a sign-in link only leads back into this app", async ({ browser, baseURL }) => {

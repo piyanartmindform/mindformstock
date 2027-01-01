@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
-import { getAuthUser, getCurrentUserRole } from "@/lib/auth";
+import { getAuthUser, getCurrentUserRole, isKnownUnauthorized } from "@/lib/auth";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { BurgerMenu } from "@/components/layout/BurgerMenu";
+import { NoAccess } from "@/components/layout/NoAccess";
 
 export default async function DashboardLayout({
   children,
@@ -15,7 +16,9 @@ export default async function DashboardLayout({
     redirect("/login");
   }
 
-  const role = await getCurrentUserRole();
+  const [role, unauthorized] = await Promise.all([getCurrentUserRole(), isKnownUnauthorized()]);
+  if (unauthorized) return <NoAccess email={user.email} />;
+
   const isAdmin = role === "admin";
 
   return (

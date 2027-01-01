@@ -15,3 +15,10 @@ export const getCurrentUserRole = cache(async (): Promise<UserRole | null> => {
   const { data } = await supabase.from("profiles_mf").select("role").eq("id", user.id).single();
   return (data?.role as UserRole | undefined) ?? null;
 });
+
+/** True only when the database says this account is not on the allowlist. A failed check counts as "not known": RLS is
+ *  what protects the data, so a temporary error must not lock an authorized user out of the page. */
+export async function isKnownUnauthorized(): Promise<boolean> {
+  const { data } = await createClient().rpc("mf_is_authorized");
+  return data === false;
+}
