@@ -97,6 +97,25 @@ try {
   r = await race("C12 and the other way round", true, () => issue(A, d3), () => swap(B, pa, fd));
   record("C12 the revision is refused", !r.ok && /ใบอื่นแล้ว/.test(r.msg), r.msg);
 
+  // a read by AI that never ended, against the file becoming a PO
+  const pending = async (f) => (await one(sup, "insert into document_extractions_mf (document_id, method, status, model, est_cost_usd, created_by, created_at) values ($1, 'ai', 'pending', 'gpt-test', 0.05, $2, now() - interval '16 minutes') returning id", [f, ADMIN])).id;
+  const finish = (c, x) => rpc(c, "ai_finish_read", x, { items: [] }, 10, 5, 0.01);
+  const state = async (x) => (await one(sup, "select status from document_extractions_mf where id = $1", [x])).status;
+  const other = async (no) => { const f = await doc(p1, sha()); await sup.query("update project_documents_mf set doc_type = 'other', file_kind = 'pdf' where id = $1", [f]); return { f, x: await pending(f), d: await save(A, p1, { ...ext(no), document_id: f }, outside) }; };
+  let t = await other("EXT-E");
+  r = await race("C13 the file becomes a PO while a late answer comes", true, () => issue(A, t.d), () => finish(B, t.x));
+  record("C13 the answer is not stored", r.ok && r.value.status === "failed" && (await state(t.x)) === "failed", r.msg || JSON.stringify(r.value));
+  t = await other("EXT-F");
+  r = await race("C14 and the other way round", true, () => finish(A, t.x), () => issue(B, t.d));
+  record("C14 the answer that was stored is set aside", r.ok && (await state(t.x)) === "discarded", r.msg);
+  t = await other("EXT-G");
+  const mode = (await one(sup, "select ai_extract_mode m from runtime_settings_mf")).m;
+  await sup.query("update runtime_settings_mf set ai_extract_mode = 'live'");
+  try {
+    r = await race("C15 a new read is asked for while the file becomes a PO", true, () => issue(A, t.d), () => rpc(B, "ai_reserve_read", t.f, id(), "gpt-test", 0.05, 1));
+    record("C15 no read of a PO", !r.ok && /อ่านด้วย AI ไม่ได้/.test(r.msg), r.msg);
+  } finally { await sup.query("update runtime_settings_mf set ai_extract_mode = $1", [mode]); }
+
   const costs = await rpc(A, "save_project_costs", p1, [1, 2].map((k) => ({ source_type: "other", description: `ทาง ${k}`, quantity: "10", unit: "ใบ", unit_cost: "100", price_vat: "none" })), "central", [], id(), await rev(A, p1));
   const [a, b] = costs.ids;
   const set = (await rpc(A, "save_cost_set", p1, null, await rev(A, p1), "ตู้", [{ cost_id: a, option_no: 1 }, { cost_id: b, option_no: 2 }], 1)).id;

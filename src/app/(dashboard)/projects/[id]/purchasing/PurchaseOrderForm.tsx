@@ -27,10 +27,11 @@ type Line = {
   cancelled: number;
   // quantity = plan_quantity as last said: another quantity keeps this proportion
   rate: Rate | null;
-  saved: Rate | null; // the same, of the issued line that is being revised
+  issued: Issued | null; // the issued line that is being revised, as it was: never changed here
   rateOk: boolean; // the admin confirmed another conversion than that one
 };
 type Rate = { quantity: number; plan: number };
+type Issued = Rate & { basis: PoBasis; unit: string };
 type CostOption = Pick<PlanCost, "id" | "description" | "unit"> & { plan?: PlanCost; left: number };
 export type PoFile = { id: string; file_name: string };
 
@@ -65,14 +66,14 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
     key: newKey(), cost_id: c.id, outside_reason: "", basis: "quantity", description: c.description, unit: c.unit ?? "", quantity: Number(c.left_quantity) > 0 ? str(c.left_quantity) : "", plan_quantity: "", ownPlan: false,
     // the plan is before VAT, so it isn't a price that includes it
     unit_price: h.vat_mode === "inclusive" ? "" : planPrice(c, h.currency),
-    route: c.source_type === "labour" || c.source_type === "transport" ? "service" : "site", cancelled: 0, rate: null, saved: null, rateOk: false,
+    route: c.source_type === "labour" || c.source_type === "transport" ? "service" : "site", cancelled: 0, rate: null, issued: null, rateOk: false,
   });
   const [lines, setLines] = useState<Line[]>(() =>
     po
       ? po.lines.map((l) => ({
           key: l.id, id: l.id, cost_id: l.cost_id ?? "", outside_reason: l.outside_reason ?? "", basis: l.basis, description: l.description, unit: l.unit ?? "", quantity: str(l.quantity), plan_quantity: str(l.plan_quantity),
           ownPlan: l.basis === "quantity" && !!l.cost_id && sameUnit(l.unit, l.cost_unit) && Number(l.plan_quantity) !== Number(l.quantity), unit_price: str(l.unit_price), route: l.route, cancelled: Number(l.cancelled_quantity),
-          rate: rateOf(str(l.quantity), str(l.plan_quantity)), saved: po.status === "issued" ? rateOf(str(l.quantity), str(l.plan_quantity)) : null, rateOk: false,
+          rate: rateOf(str(l.quantity), str(l.plan_quantity)), issued: po.status === "issued" && l.cost_id ? { quantity: Number(l.quantity), plan: Number(l.plan_quantity), basis: l.basis, unit: l.unit ?? "" } : null, rateOk: false,
         }))
       : costs.filter((c) => c.id === preselect).map(fromPlan)
   );
@@ -86,9 +87,15 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
   const optionOf = (id: string) => options.find((o) => o.id === id);
   const asksPlan = (l: Line) => !!l.cost_id && (l.basis === "amount" || l.ownPlan || !sameUnit(l.unit, optionOf(l.cost_id)?.unit));
 
-  // a revision that changes the conversion itself (or the work a lump sum covers): for the whole line, so it is confirmed
-  const rateBefore = (l: Line) => (!l.saved || !asksPlan(l) ? "" : l.basis === "amount" ? str(l.saved.plan) : scaled(l.saved, l.quantity));
-  const rateChanged = (l: Line) => { const b = rateBefore(l); return b !== "" && Number(l.plan_quantity) > 0 && Number(l.plan_quantity) !== Number(b); };
+  // a revision that changes the conversion itself (or the work a lump sum covers): for the whole line, so it is confirmed.
+  // Always against the issued line, also after the unit or the way of pricing went to another one and back
+  const planNow = (l: Line) => (asksPlan(l) ? l.plan_quantity : l.quantity);
+  const sameBasis = (l: Line) => !!l.issued && l.basis === l.issued.basis && (l.basis === "amount" || sameUnit(l.unit, l.issued.unit));
+  const rateBefore = (l: Line) => (!l.issued ? "" : l.basis === "amount" ? str(l.issued.plan) : scaled(l.issued, l.quantity));
+  const rateChanged = (l: Line) => !!l.issued && Number(l.quantity) > 0 && Number(planNow(l)) > 0 && (!sameBasis(l) || Number(planNow(l)) !== Number(rateBefore(l)));
+  // a line moved to this cost keeps asking when it is back to the unit it was issued with
+  const moved = (l: Line, basis: PoBasis, unit: string) => !!l.issued && basis === "quantity" && l.issued.basis === basis && sameUnit(unit, l.issued.unit) && l.issued.plan !== l.issued.quantity;
+  const covers = (basis: PoBasis, quantity: string | number, unit: string) => (basis === "amount" ? "เหมาทั้งงาน" : `${formatQty(quantity)} ${unit || "หน่วย"}`);
 
   const setHead = (patch: Partial<typeof h>) => { setError(""); setH((x) => ({ ...x, ...patch })); };
   const setLine = (key: string, patch: Partial<Line>) => { setError(""); setLines((all) => all.map((l) => (l.key === key ? { ...l, ...patch } : l))); };
@@ -196,7 +203,7 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
                     </div>
                     <div className="lg:col-span-3">
                       <label htmlFor={id("basis")} className={label}>คิดราคา</label>
-                      <select id={id("basis")} value={l.basis} onChange={(e) => { const basis = e.target.value as PoBasis; setLine(l.key, { basis, quantity: "", plan_quantity: "", rate: null, saved: null, ownPlan: false, unit: basis === "amount" ? "งาน" : cost?.unit ?? l.unit, route: basis === "amount" && l.route === "stock" ? "service" : l.route }); }} disabled={l.cancelled > 0} className={`${control} mt-1`}>
+                      <select id={id("basis")} value={l.basis} onChange={(e) => { const basis = e.target.value as PoBasis, unit = basis === "amount" ? "งาน" : cost?.unit ?? l.unit; setLine(l.key, { basis, quantity: "", plan_quantity: "", rate: null, rateOk: false, ownPlan: moved(l, basis, unit), unit, route: basis === "amount" && l.route === "stock" ? "service" : l.route }); }} disabled={l.cancelled > 0} className={`${control} mt-1`}>
                         <option value="quantity">ตามจำนวน</option>
                         <option value="amount">เหมาทั้งงาน</option>
                       </select>
@@ -204,13 +211,13 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
                     <div className="lg:col-span-2">
                       <label htmlFor={id("qty")} className={label}>{amount ? "มูลค่างาน *" : "จำนวน *"}</label>
                       {/* another unit: what it covers of the plan follows at the same conversion. A lump sum: another price is the same work */}
-                      <input id={id("qty")} inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value, ...(asksPlan(l) && !amount ? { plan_quantity: scaled(l.rate, e.target.value), rateOk: false } : {}) })} className={`${control} mt-1`} />
+                      <input id={id("qty")} inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value, ...(amount ? {} : { rateOk: false }), ...(asksPlan(l) && !amount ? { plan_quantity: scaled(l.rate, e.target.value) } : {}) })} className={`${control} mt-1`} />
                     </div>
                     {!amount && (
                       <>
                         <div className="lg:col-span-2">
                           <label htmlFor={id("unit")} className={label}>หน่วย</label>
-                          <input id={id("unit")} value={l.unit} maxLength={40} disabled={l.cancelled > 0} onChange={(e) => setLine(l.key, { unit: e.target.value, plan_quantity: "", rate: null, saved: null, ownPlan: false })} className={`${control} mt-1`} />
+                          <input id={id("unit")} value={l.unit} maxLength={40} disabled={l.cancelled > 0} onChange={(e) => setLine(l.key, { unit: e.target.value, plan_quantity: "", rate: null, rateOk: false, ownPlan: moved(l, l.basis, e.target.value) })} className={`${control} mt-1`} />
                         </div>
                         <div className="lg:col-span-2">
                           <label htmlFor={id("price")} className={label}>ราคาต่อหน่วย *</label>
@@ -231,13 +238,18 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
                         </label>
                         <input id={id("plan")} inputMode="decimal" value={l.plan_quantity} onChange={(e) => setLine(l.key, { plan_quantity: e.target.value, rate: rateOf(l.quantity, e.target.value) ?? l.rate, rateOk: false })} className={`${control} mt-1 sm:max-w-[220px]`} />
                         <p className="mt-1 text-xs text-muted">{amount ? "ใช้บอกว่างานในแผนเหลือให้สั่งอีกเท่าไร" : `หน่วยไม่ตรงกับแผน (${cost?.unit || "ไม่ระบุ"}) ${l.rate ? "ระบบคำนวณตามอัตราที่ระบุไว้ ตรวจก่อนบันทึก" : "ระบุครั้งแรก แล้วระบบจะปรับตามจำนวนให้"}`}</p>
-                        {rateChanged(l) && (
-                          <label className="mt-2 flex min-h-[44px] cursor-pointer items-center gap-2.5 text-sm text-[#8f5c05]">
-                            <input type="checkbox" checked={l.rateOk} onChange={(e) => setLine(l.key, { rateOk: e.target.checked })} className="h-5 w-5 shrink-0" />
-                            <span>ยืนยันเปลี่ยนจาก {formatQty(rateBefore(l))} เป็น {formatQty(l.plan_quantity)} {cost?.unit ?? ""} ของแผน มีผลทั้งรายการ{l.cancelled > 0 ? " รวมส่วนที่ยกเลิกแล้ว" : ""}</span>
-                          </label>
-                        )}
                       </div>
+                    )}
+                    {l.issued && rateChanged(l) && (
+                      <label className="col-span-2 flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[10px] bg-[#fff8e8] px-3 py-2 text-sm text-[#8f5c05] lg:col-span-12">
+                        <input type="checkbox" checked={l.rateOk} onChange={(e) => setLine(l.key, { rateOk: e.target.checked })} className="h-5 w-5 shrink-0" />
+                        <span>
+                          {sameBasis(l)
+                            ? `ยืนยันเปลี่ยนจาก ${formatQty(rateBefore(l))} เป็น ${formatQty(planNow(l))} ${cost?.unit ?? ""} ของแผน`
+                            : `ยืนยันเปลี่ยนจาก ${covers(l.issued.basis, l.issued.quantity, l.issued.unit)} = ${formatQty(l.issued.plan)} ${cost?.unit ?? ""} เป็น ${covers(l.basis, l.quantity, l.unit)} = ${formatQty(planNow(l))} ${cost?.unit ?? ""} ของแผน`}
+                          {" "}มีผลทั้งรายการ{l.cancelled > 0 ? " รวมส่วนที่ยกเลิกแล้ว" : ""}
+                        </span>
+                      </label>
                     )}
                     {!l.cost_id && (
                       <div className="col-span-2 lg:col-span-12">
@@ -269,7 +281,7 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
             })}
             {costs.length === 0 && <li className="px-4 py-3 text-sm text-muted">ยังไม่มีต้นทุนที่นับอยู่ในแผน</li>}
             <li className="px-4 py-2">
-              <button type="button" onClick={() => add({ key: newKey(), cost_id: "", outside_reason: "", basis: "quantity", description: "", unit: "", quantity: "", plan_quantity: "", ownPlan: false, unit_price: "", route: "site", cancelled: 0, rate: null, saved: null, rateOk: false })} className={btnSecondary}>+ รายการนอกแผน</button>
+              <button type="button" onClick={() => add({ key: newKey(), cost_id: "", outside_reason: "", basis: "quantity", description: "", unit: "", quantity: "", plan_quantity: "", ownPlan: false, unit_price: "", route: "site", cancelled: 0, rate: null, issued: null, rateOk: false })} className={btnSecondary}>+ รายการนอกแผน</button>
             </li>
           </ul>
         </details>

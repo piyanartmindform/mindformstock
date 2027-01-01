@@ -382,6 +382,30 @@ async function file(p, type = "purchase_order", sha = (++fileNo).toString(16).pa
   await issue(d2);
   const ev = (await q(db, "select detail from project_document_events_mf where document_id = $1", [f2.id]))[0]?.detail;
   record("X9 a read that never ended doesn't block; the unused result is set aside, with history", (await q(db, "select status from document_extractions_mf where id = $1", [read]))[0].status === "discarded" && ev?.discarded_reads === 1 && ev.to === "purchase_order", ev);
+
+  // R2-02: a read that never ended is over once the file is a PO or a bill; AI never reads one
+  const one = async (x3) => (await q(db, "select status, error, result, est_cost_usd cost from document_extractions_mf where id = $1", [x3]))[0];
+  const finish = (x3) => rpc("ai_finish_read", x3, { items: [] }, 10, 5, 0.01);
+  const reserve = (f4) => rpc("ai_reserve_read", f4, id(), "gpt-test", 0.05, 1);
+  const mode = async (m) => { await as(db, "postgres"); await q(db, "update runtime_settings_mf set ai_extract_mode = $1", [m]); await as(db, ADMIN); };
+  const age = async (x3) => { await as(db, "postgres"); await q(db, "update document_extractions_mf set created_at = now() - interval '16 minutes' where id = $1", [x3]); await as(db, ADMIN); };
+  const dead = await one(run);
+  record("X35 the read that never ended has failed, and it is in the history", dead.status === "failed" && /หมดเวลา/.test(dead.error) && ev?.expired_reads === 1, [dead, ev]);
+  await mode("live");
+  const pdf = async () => { const f4 = await file(p.id, "other"); await as(db, "postgres"); await q(db, "update project_documents_mf set file_kind = 'pdf', mime_type = 'application/pdf' where id = $1", [f4.id]); await as(db, ADMIN); return f4.id; };
+  for (const [no, name, turn] of [["X36", "issue as the paper of a PO", async (f4) => issue(await save(p.id, E("X2-4", f4), line))], ["X37", "the documents tab, to a bill", (f4) => rpc("set_project_document_type", f4, "supplier_bill", "x")]]) {
+    const f4 = await pdf(), x4 = (await reserve(f4)).extraction_id;
+    await age(x4);
+    await turn(f4);
+    const late = await finish(x4), kept = await one(x4);
+    record(`${no} ${name}: a late answer is not stored, its reserve stays counted`, late.status === "failed" && late.repeated === true && kept.status === "failed" && kept.result === null && Number(kept.cost) === 0.05, [late, kept]);
+    await expectError(`${no} and it can't be read again, also not directly`, () => reserve(f4), /อ่านด้วย AI ไม่ได้/);
+  }
+  const f5 = await pdf(), x5 = (await reserve(f5)).extraction_id;
+  await age(x5);
+  await rpc("set_project_document_type", f5, "sales_quote", "x");
+  record("X38 a type that AI may read: nothing changes for its read", (await finish(x5)).status === "extracted");
+  await mode("off");
 }
 { // P1-03 + P2-03: the file of an earlier revision is still that paper; a void PO keeps the paper it had
   const p = await plain("R3"), p2 = await plain("R3b");
@@ -479,7 +503,7 @@ const grants = await q(db, "select table_name t, grantee g, privilege_type p fro
 record("P2 the only right on them: the signed-in user may SELECT (rows: admin only)", grants.every((g) => g.g === "authenticated" && g.p === "SELECT" && !["request_log_mf", "purchase_counters_mf", "supplier_document_files_mf"].includes(g.t)) && grants.length === 6, grants);
 const fns = (await q(db, `select p.proname n, p.prosecdef d, p.prorettype::regtype::text t, has_function_privilege('anon', p.oid, 'execute') a, has_function_privilege('authenticated', p.oid, 'execute') u, has_function_privilege('service_role', p.oid, 'execute') s, p.proconfig::text c from pg_proc p where pronamespace = 'public'::regnamespace`)).filter((f) => !had.includes(f.n));
 const APP = ["save_supplier", "save_purchase_order", "issue_purchase_order", "revise_purchase_order", "cancel_po_remaining", "void_purchase_order", "move_purchases_and_choose_option", "move_purchases_and_remove_cost", "move_purchases_and_save_cost_set", "get_project_purchasing", "get_purchase_order"];
-record("P3 new functions: none for anon or the service role, only the app's own for a signed-in user", fns.length === 36 && fns.every((f) => !f.a && !f.s && f.u === APP.includes(f.n) && /search_path/.test(f.c)), fns.filter((f) => f.a || f.s || f.u !== APP.includes(f.n)).map((f) => f.n).concat(fns.length));
+record("P3 new functions: none for anon or the service role, only the app's own for a signed-in user", fns.length === 37 && fns.every((f) => !f.a && !f.s && f.u === APP.includes(f.n) && /search_path/.test(f.c)), fns.filter((f) => f.a || f.s || f.u !== APP.includes(f.n)).map((f) => f.n).concat(fns.length));
 const calls = [["save_supplier", [null, null, { name: "x" }, id()]], ["save_purchase_order", [P.id, null, null, H(S), [], id()]], ["issue_purchase_order", [o1.id, 1, "x", id()]], ["revise_purchase_order", [o1.id, 1, {}, [], "x", id()]], ["cancel_po_remaining", [x2.lines[0].id, 1, "1", "x", id()]], ["void_purchase_order", [o1.id, 1, "x", id()]], ["move_purchases_and_choose_option", [id(), 1, 1, [], id()]], ["move_purchases_and_remove_cost", [K, "x", 1, [], id()]], ["move_purchases_and_save_cost_set", [P.id, null, 1, "x", [], 1, [], id()]], ["get_project_purchasing", [P.id]], ["get_purchase_order", [o1.id]]];
 for (const [who, name] of [[STAFF, "staff"], [OUTSIDER, "an account outside the allowlist"], ["anon", "anon"]]) {
   await as(db, who);

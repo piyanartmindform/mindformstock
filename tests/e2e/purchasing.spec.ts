@@ -204,6 +204,38 @@ test("admin: another unit, a lump sum, outside the plan, and a supplier added on
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Rev.1");
   await expect(page.getByTestId("po-detail-line").first()).toContainText("ทั้งบรรทัด = 9 ใบ");
 
+  // the unit or the way of pricing to another one and back: still confirmed against the issued line (3 boxes = 9)
+  await page.goto(`${page.url().split("?")[0]}/edit`);
+  const unit = box.getByLabel("หน่วย", { exact: true }), sure = box.getByRole("checkbox"), rev2 = page.getByRole("button", { name: "บันทึกเป็น Rev.2" });
+  await page.getByLabel(/เหตุผลที่แก้/).fill("แก้หน่วย");
+  await unit.fill("ลัง");
+  await unit.fill("กล่อง");
+  await box.getByLabel(/3 กล่อง เท่ากับกี่ ใบ/).fill("9");
+  await expect(sure).toHaveCount(0); // as issued: nothing to confirm
+  await box.getByLabel(/3 กล่อง เท่ากับกี่ ใบ/).fill("6");
+  await rev2.click();
+  await alert(page, "รายการที่ 1: ยืนยันว่าเปลี่ยนจำนวนที่ครอบคลุม");
+  await expect(box.getByText("ยืนยันเปลี่ยนจาก 9 เป็น 6 ใบ")).toBeVisible();
+  await sure.check();
+  await unit.fill("ใบ"); // the plan's own unit: another conversion, and the old confirmation is gone
+  await expect(box.getByText("ยืนยันเปลี่ยนจาก 3 กล่อง = 9 ใบ เป็น 3 ใบ = 3 ใบ")).toBeVisible();
+  await expect(sure).not.toBeChecked();
+  await shot(page, "form-unit-changed");
+  await box.getByLabel("คิดราคา").selectOption("amount");
+  await box.getByLabel("มูลค่างาน *").fill("1200");
+  await box.getByLabel(/ครอบคลุมกี่ ใบ/).fill("9");
+  await expect(box.getByText("ยืนยันเปลี่ยนจาก 3 กล่อง = 9 ใบ เป็น เหมาทั้งงาน = 9 ใบ")).toBeVisible();
+  await box.getByLabel("คิดราคา").selectOption("quantity");
+  await unit.fill("กล่อง");
+  await box.getByLabel("จำนวน *").fill("3");
+  await box.getByLabel(/3 กล่อง เท่ากับกี่ ใบ/).fill("6");
+  await rev2.click();
+  await alert(page, "รายการที่ 1: ยืนยันว่าเปลี่ยนจำนวนที่ครอบคลุม");
+  await sure.check();
+  await rev2.click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Rev.2");
+  await expect(page.getByTestId("po-detail-line").first()).toContainText("ทั้งบรรทัด = 6 ใบ");
+
   // after a part was cancelled the unit stays
   const [line, version] = localRead(`select l.id || ' ' || p.version from purchase_order_lines_mf l join purchase_orders_mf p on p.id = l.po_id where p.project_id = '${pid}' and l.line_no = 1`).trim().split(" ");
   localChange(`${asAdmin} select cancel_po_remaining('${line}', ${version}, '1', 'ไม่เอา', gen_random_uuid());`);

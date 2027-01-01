@@ -691,6 +691,7 @@ declare
   v_block text;
   v_cleared uuid;
   v_discarded int := 0;
+  v_expired int := 0;
 begin
   if mf_document_purchases(d.id) is not null then
     raise exception 'เปลี่ยนประเภทไม่ได้ เพราะใช้เป็นเอกสารของใบสั่งซื้อ %', mf_document_purchases(d.id) using errcode = 'P0001', hint = 'ยกเลิกใบสั่งซื้อนั้นก่อน แล้วจึงเปลี่ยนประเภท';
@@ -730,6 +731,13 @@ begin
   if p_doc_type in ('supplier_quote', 'purchase_order', 'supplier_bill') and d.quotation_id is not null then
     v_cleared := d.quotation_id; -- void (checked above); the link stays in the history below
   end if;
+  if p_doc_type in ('purchase_order', 'supplier_bill') then
+    -- a read still pending here is older than 15 minutes (checked above): it is over, as in ai_reserve_read, and its reserve stays
+    -- counted. ai_finish_read then refuses a late answer; one that was stored while this waited is set aside just below
+    update document_extractions_mf set status = 'failed', error = 'หมดเวลา — ไม่ได้รับผลการอ่าน'
+     where document_id = d.id and method = 'ai' and status = 'pending';
+    get diagnostics v_expired = row_count;
+  end if;
   update document_extractions_mf set status = 'discarded'
    where document_id = d.id and method = 'ai' and status = 'extracted';
   get diagnostics v_discarded = row_count;
@@ -741,8 +749,21 @@ begin
   values (d.id, 'type_changed', auth.uid(),
           jsonb_strip_nulls(jsonb_build_object('from', d.doc_type, 'to', p_doc_type,
             'reason', nullif(btrim(coalesce(p_reason, '')), ''), 'unlinked_quotation_id', v_cleared,
-            'discarded_reads', nullif(v_discarded, 0))));
+            'discarded_reads', nullif(v_discarded, 0), 'expired_reads', nullif(v_expired, 0))));
 end $$;
+
+-- a purchase order or bill is never read by AI, whichever function asks (they hold the lock of the document's row)
+create or replace function mf_ai_read_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from project_documents_mf where id = new.document_id and doc_type in ('purchase_order', 'supplier_bill')) then
+    raise exception 'ใบสั่งซื้อและบิลเก็บเป็นไฟล์เท่านั้น อ่านด้วย AI ไม่ได้' using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+drop trigger if exists document_extractions_mf_ai_guard on document_extractions_mf;
+create trigger document_extractions_mf_ai_guard before insert on document_extractions_mf
+  for each row when (new.method = 'ai') execute function mf_ai_read_guard();
 
 -- a project file used as a PO: only a PO or "other" file of this project; "other" becomes a PO file, with history
 create or replace function mf_po_file(p_document uuid, p_project uuid) returns text
@@ -1473,6 +1494,7 @@ begin
                            'mf_lock_purchasing(uuid)',
                            'mf_lock_po(uuid, int)',
                            'mf_change_document_type(project_documents_mf, text, text)',
+                           'mf_ai_read_guard()',
                            'mf_po_file(uuid, uuid)',
                            'mf_document_purchases(uuid)',
                            'mf_move_purchases(uuid, jsonb)'] loop
