@@ -75,6 +75,28 @@ try {
   r = await race("C5 the paper is freed while the other project issues", true, () => rpc(A, "void_purchase_order", d1.id, used.version, "x", id()), () => issue(B, d2));
   record("C5 then it can be used", r.ok, r.msg);
 
+  // the same bytes in two projects; the PO in p1 gets another file while p2 uses the old one
+  const doc = async (p, sha) => (await one(sup, "insert into project_documents_mf (project_id, doc_type, file_kind, mime_type, file_name, size_bytes, sha256, storage_path, uploaded_by) values ($1, 'purchase_order', 'pdf', 'application/pdf', $2, 10, $3, $4, $5) returning id", [p, `${sha.slice(0, 6)}.pdf`, sha, `${p}/${sha}.pdf`, ADMIN])).id;
+  const sha = () => (id() + id()).replace(/-/g, "");
+  const s1 = sha(), s2 = sha(), s3 = sha(), fa = await doc(p1, s1), fb = await doc(p1, s2), fa2 = await doc(p2, s1), fc = await doc(p1, s3), fc2 = await doc(p2, s3);
+  const head = (v, f) => ({ ...ext(v.doc_no), document_id: f });
+  const keep = (v) => v.lines.map((l) => ({ id: l.id, description: l.description, quantity: String(l.quantity), unit_price: String(l.unit_price), outside_reason: l.outside_reason }));
+  d1 = await save(A, p1, { ...ext("EXT-A"), document_id: fa }, outside); await issue(A, d1);
+  d2 = await save(A, p2, { ...ext("EXT-B"), document_id: fa2 }, outside);
+  let pa = await rpc(A, "get_purchase_order", d1.id);
+  const swap = (c, v, f) => rpc(c, "revise_purchase_order", v.id, v.version, head(v, f), keep(v), "x", id());
+  r = await race("C10 the old file is used elsewhere while its PO gets another one", true, () => swap(A, pa, fb), () => issue(B, d2));
+  record("C10 refused: it is still that paper", !r.ok && /EXT-A/.test(r.msg), r.msg);
+  pa = await rpc(A, "get_purchase_order", d1.id);
+  let d3 = await save(A, p2, { ...ext("EXT-C"), document_id: fc2 }, outside);
+  r = await race("C11 a file new to both: a revision first", true, () => swap(A, pa, fc), () => issue(B, d3));
+  record("C11 the PO that comes second is refused", !r.ok && /EXT-A/.test(r.msg), r.msg);
+  const s4 = sha(), fd = await doc(p1, s4), fd2 = await doc(p2, s4);
+  pa = await rpc(A, "get_purchase_order", d1.id);
+  d3 = await save(A, p2, { ...ext("EXT-D"), document_id: fd2 }, outside);
+  r = await race("C12 and the other way round", true, () => issue(A, d3), () => swap(B, pa, fd));
+  record("C12 the revision is refused", !r.ok && /ใบอื่นแล้ว/.test(r.msg), r.msg);
+
   const costs = await rpc(A, "save_project_costs", p1, [1, 2].map((k) => ({ source_type: "other", description: `ทาง ${k}`, quantity: "10", unit: "ใบ", unit_cost: "100", price_vat: "none" })), "central", [], id(), await rev(A, p1));
   const [a, b] = costs.ids;
   const set = (await rpc(A, "save_cost_set", p1, null, await rev(A, p1), "ตู้", [{ cost_id: a, option_no: 1 }, { cost_id: b, option_no: 2 }], 1)).id;

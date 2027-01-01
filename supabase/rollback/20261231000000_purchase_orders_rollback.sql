@@ -282,11 +282,12 @@ alter table project_documents_mf drop constraint project_documents_mf_supplier_n
 alter table project_documents_mf add constraint project_documents_mf_supplier_no_sales_link_ck check (doc_type <> 'supplier_quote' or quotation_id is null);
 
 drop function mf_lock_po(uuid, int);
-drop table purchase_events_mf, purchase_order_versions_mf, purchase_order_lines_mf, purchase_orders_mf, supplier_documents_mf, suppliers_mf, purchase_counters_mf, request_log_mf;
+drop table purchase_events_mf, purchase_order_versions_mf, purchase_order_lines_mf, purchase_orders_mf, supplier_document_files_mf, supplier_documents_mf, suppliers_mf, purchase_counters_mf, request_log_mf;
 alter table project_costs_mf drop constraint project_costs_mf_project_uq;
 drop function mf_move_purchases(uuid, jsonb);
 drop function mf_document_purchases(uuid);
 drop function mf_po_file(uuid, uuid);
+drop function mf_change_document_type(project_documents_mf, text, text);
 drop function mf_lock_purchasing(uuid);
 drop function mf_po_reason(jsonb, text);
 drop function mf_po_costs_ready(uuid);

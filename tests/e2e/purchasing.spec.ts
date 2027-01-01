@@ -183,12 +183,35 @@ test("admin: another unit, a lump sum, outside the plan, and a supplier added on
   await expect(cards(page)).toContainText("฿500.00");
   await shot(page, "tab-cost");
 
-  // another quantity in another unit: what it covers is asked again
+  // another quantity in another unit: what it covers follows; another conversion is confirmed; a lump sum's value doesn't change the work
   await page.getByRole("button", { name: /ตามใบสั่งซื้อ/ }).click();
   await page.getByTestId("po-row").click();
   await page.getByRole("link", { name: "แก้เป็น Rev.1" }).click();
-  await page.getByTestId("po-line").first().getByLabel("จำนวน *").fill("3");
-  await expect(page.getByTestId("po-line").first().getByLabel(/3 กล่อง เท่ากับกี่ ใบ/)).toHaveValue("");
+  await box.getByLabel("จำนวน *").fill("");
+  await box.getByLabel("จำนวน *").fill("3");
+  await expect(box.getByLabel(/3 กล่อง เท่ากับกี่ ใบ/)).toHaveValue("12"); // 2 boxes = 8
+  await expect(box.getByRole("checkbox")).toHaveCount(0);
+  await work.getByLabel("มูลค่างาน *").fill("14000");
+  await expect(work.getByLabel(/ครอบคลุมกี่ คน-วัน/)).toHaveValue("15");
+  await box.getByLabel(/3 กล่อง เท่ากับกี่ ใบ/).fill("9");
+  await page.getByLabel(/เหตุผลที่แก้/).fill("กล่องเล็กลง");
+  await page.getByRole("button", { name: "บันทึกเป็น Rev.1" }).click();
+  await alert(page, "รายการที่ 1: ยืนยันว่าเปลี่ยนจำนวนที่ครอบคลุม");
+  await expect(box.getByText("ยืนยันเปลี่ยนจาก 12 เป็น 9 ใบ")).toBeVisible();
+  await shot(page, "form-rate");
+  await box.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "บันทึกเป็น Rev.1" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Rev.1");
+  await expect(page.getByTestId("po-detail-line").first()).toContainText("ทั้งบรรทัด = 9 ใบ");
+
+  // after a part was cancelled the unit stays
+  const [line, version] = localRead(`select l.id || ' ' || p.version from purchase_order_lines_mf l join purchase_orders_mf p on p.id = l.po_id where p.project_id = '${pid}' and l.line_no = 1`).trim().split(" ");
+  localChange(`${asAdmin} select cancel_po_remaining('${line}', ${version}, '1', 'ไม่เอา', gen_random_uuid());`);
+  await page.goto(`${page.url().split("?")[0]}/edit`);
+  await expect(box.getByLabel("หน่วย", { exact: true })).toBeDisabled();
+  await expect(box.getByLabel("คิดราคา")).toBeDisabled();
+  await expect(box).toContainText("เปลี่ยนหน่วยไม่ได้");
+  await shot(page, "form-cancelled");
 });
 
 test("admin: a cost that was ordered leaves the plan only with its order moved", async ({ page }) => {

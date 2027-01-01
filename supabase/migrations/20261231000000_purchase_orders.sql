@@ -69,6 +69,19 @@ create table if not exists supplier_documents_mf (
 create unique index if not exists supplier_documents_mf_no_uq on supplier_documents_mf (supplier_id, kind, lower(regexp_replace(doc_no, '\s', '', 'g'))) where voided_at is null;
 create unique index if not exists supplier_documents_mf_file_uq on supplier_documents_mf (sha256) where voided_at is null;
 
+-- every file an original ever had: the file of an earlier revision is still that paper, so it can't back another PO
+create table if not exists supplier_document_files_mf (
+  supplier_document_id uuid not null references supplier_documents_mf(id) on delete restrict,
+  sha256      text not null,
+  document_id uuid not null references project_documents_mf(id) on delete restrict,
+  active      boolean not null default true,  -- false once the original is void
+  created_by  uuid,
+  created_at  timestamptz not null default now(),
+  primary key (supplier_document_id, sha256)
+);
+create unique index if not exists supplier_document_files_mf_sha_uq on supplier_document_files_mf (sha256) where active;
+create index if not exists supplier_document_files_mf_document_idx on supplier_document_files_mf (document_id);
+
 create table if not exists purchase_counters_mf (
   year    int primary key,
   last_no int not null
@@ -99,7 +112,7 @@ create table if not exists purchase_orders_mf (
   gross_amount       numeric(14,2) not null default 0,          -- computed here, for the quantities still in force
   subtotal           numeric(14,2) not null default 0,          -- before VAT, after discount
   vat_amount         numeric(14,2) not null default 0,
-  total              numeric(14,2) not null default 0,
+  total              numeric(14,2) not null default 0,          -- subtotal + VAT
   reason             text,                                      -- why it was issued although something needed a reason
   revision_no        int not null default 0,
   version            int not null default 1,
@@ -125,7 +138,8 @@ create table if not exists purchase_orders_mf (
       else (source_document_id is not null) = (issued_at is not null)
            and (issued_at is null or (doc_no is null and doc_date is null and document_id is null and source_total is null)) end),
   constraint purchase_orders_mf_fx_ck check (case when currency = 'THB' then fx_rate = 1 and fx_date is null else fx_date is not null end),
-  constraint purchase_orders_mf_vat_ck check (vat_mode <> 'none' or vat_rate = 0)
+  constraint purchase_orders_mf_vat_ck check (vat_mode <> 'none' or vat_rate = 0),
+  constraint purchase_orders_mf_amounts_ck check (gross_amount >= subtotal and subtotal >= 0 and vat_amount >= 0 and total = subtotal + vat_amount)
 );
 create index if not exists purchase_orders_mf_project_idx on purchase_orders_mf (project_id);
 create index if not exists purchase_orders_mf_supplier_idx on purchase_orders_mf (supplier_id);
@@ -197,13 +211,13 @@ create index if not exists purchase_events_mf_po_idx on purchase_events_mf (po_i
 do $$
 declare t text;
 begin
-  foreach t in array array['request_log_mf', 'purchase_counters_mf', 'suppliers_mf', 'supplier_documents_mf', 'purchase_orders_mf',
+  foreach t in array array['request_log_mf', 'purchase_counters_mf', 'supplier_document_files_mf', 'suppliers_mf', 'supplier_documents_mf', 'purchase_orders_mf',
                            'purchase_order_lines_mf', 'purchase_order_versions_mf', 'purchase_events_mf'] loop
     execute format('alter table %I enable row level security', t);
     execute format('revoke all on %I from public, anon, authenticated, service_role', t);
     execute format('drop policy if exists mf_m1_restrict on %I', t);
     execute format('drop policy if exists %I on %I', t || '_admin_read', t);
-    if t not in ('request_log_mf', 'purchase_counters_mf') then
+    if t not in ('request_log_mf', 'purchase_counters_mf', 'supplier_document_files_mf') then
       execute format('create policy mf_m1_restrict on %I as restrictive for all to authenticated using (mf_is_authorized()) with check (mf_is_authorized())', t);
       execute format('create policy %I on %I for select to authenticated using (is_admin_mf(auth.uid()))', t || '_admin_read', t);
       execute format('grant select on %I to authenticated', t);
@@ -314,12 +328,16 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- one PO as shown, printed and kept per revision. Amounts of a line are for the quantity still in force.
+-- A void PO shows its paper as it was in its last revision: the original may serve (and be corrected for) another PO by now.
 create or replace function mf_po_json(p_id uuid) returns jsonb
 language sql stable security definer set search_path = public as $$
   select (to_jsonb(p) - array['supplier_snapshot', 'source_kind']) || jsonb_build_object(
     'doc_no', coalesce(p.doc_no, d.doc_no), 'doc_date', coalesce(p.doc_date, d.doc_date),
     'document_id', coalesce(p.document_id, d.document_id), 'source_total', coalesce(p.source_total, d.total),
-    'file_name', (select file_name from project_documents_mf where id = coalesce(p.document_id, d.document_id)),
+    'file_name', (select file_name from project_documents_mf where id = coalesce(p.document_id, d.document_id))) || coalesce((
+      select jsonb_build_object('doc_no', v.snapshot->'doc_no', 'doc_date', v.snapshot->'doc_date', 'document_id', v.snapshot->'document_id',
+                                'source_total', v.snapshot->'source_total', 'file_name', v.snapshot->'file_name')
+        from purchase_order_versions_mf v where v.po_id = p.id and p.status = 'void' order by v.revision_no desc limit 1), '{}'::jsonb) || jsonb_build_object(
     'supplier', coalesce(p.supplier_snapshot, mf_supplier_snapshot(p.supplier_id)),
     'committed_thb', case when p.status = 'issued' then (select coalesce(sum(round(l.net_thb * (l.quantity - l.cancelled_quantity) / l.quantity, 2)), 0) from purchase_order_lines_mf l where l.po_id = p.id) else 0 end,
     'lines', (select coalesce(jsonb_agg(to_jsonb(l) - array['po_id', 'project_id'] || jsonb_build_object(
@@ -382,8 +400,8 @@ create or replace function mf_cost_unit_guard() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
   if new.unit is distinct from old.unit and exists (select 1 from purchase_order_lines_mf l join purchase_orders_mf p on p.id = l.po_id
-       where l.cost_id = new.id and p.status = 'issued' and l.quantity > l.cancelled_quantity) then
-    raise exception 'เปลี่ยนหน่วยของ "%" ไม่ได้ เพราะมีใบสั่งซื้อที่ใช้หน่วยเดิมแล้ว', left(split_part(old.description, E'\n', 1), 80) using errcode = 'P0001';
+       where l.cost_id = new.id and p.status <> 'void' and l.quantity > l.cancelled_quantity) then
+    raise exception 'เปลี่ยนหน่วยของ "%" ไม่ได้ เพราะมีใบสั่งซื้อหรือฉบับร่างที่ใช้หน่วยเดิมแล้ว', left(split_part(old.description, E'\n', 1), 80) using errcode = 'P0001';
   end if;
   return new;
 end $$;
@@ -392,6 +410,9 @@ create trigger project_costs_mf_unit_guard before update of unit on project_cost
 
 -- Amounts of a PO. Same rules as quotations: each line to 2 dp, the discount spread over the lines so they add up to the subtotal.
 -- Lines: for the ordered quantity. Header: for what is still in force after cancellations (equal while nothing is cancelled).
+-- Per line: gross -> after = its part after the discount -> net = its part before VAT. Each is a share of the running total of the
+-- one before, in whole satang, so gross >= after >= net >= 0 on every line; the open part of each is rounded the same way, which
+-- keeps that order. So whatever is cancelled, discount and VAT can't go below zero and net + VAT = total.
 create or replace function mf_po_recalc(p_id uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare
@@ -402,6 +423,7 @@ declare
   v_open_gross numeric;
   v_open_sub numeric;
   v_open_after numeric;
+  v_vat numeric;
 begin
   select * into p from purchase_orders_mf where id = p_id;
   update purchase_order_lines_mf set line_total = round(quantity * unit_price, 2) where po_id = p_id;
@@ -414,18 +436,18 @@ begin
   end if;
   v_after := v_gross - p.discount_amount;
   v_sub := case when p.vat_mode = 'inclusive' then round(v_after * 100 / (100 + p.vat_rate), 2) else v_after end;
-  update purchase_order_lines_mf l set net = x.net, net_thb = round(x.net * p.fx_rate, 2)
-    from (select id, case when v_gross = 0 then 0 else round(cum * v_sub / v_gross, 2) - round((cum - line_total) * v_sub / v_gross, 2) end as net
-            from (select id, line_total, sum(line_total) over (order by line_no, id) as cum from purchase_order_lines_mf where po_id = p_id) y) x
-   where l.id = x.id;
-  select coalesce(sum(round(line_total * (quantity - cancelled_quantity) / quantity, 2)), 0), coalesce(sum(round(net * (quantity - cancelled_quantity) / quantity, 2)), 0)
-    into v_open_gross, v_open_sub from purchase_order_lines_mf where po_id = p_id;
-  v_open_after := case when p.vat_mode = 'inclusive' then v_open_gross - case when v_gross = 0 then 0 else round(p.discount_amount * v_open_gross / v_gross, 2) end
-                       else v_open_sub end;
-  update purchase_orders_mf set gross_amount = v_open_gross, subtotal = v_open_sub,
-         vat_amount = case p.vat_mode when 'exclusive' then round(v_open_sub * p.vat_rate / 100, 2) when 'inclusive' then v_open_after - v_open_sub else 0 end,
-         total = case p.vat_mode when 'exclusive' then v_open_sub + round(v_open_sub * p.vat_rate / 100, 2) else v_open_after end
-   where id = p_id;
+  with run as (select id, quantity, cancelled_quantity, line_total, sum(line_total) over (order by line_no, id) as cum from purchase_order_lines_mf where po_id = p_id),
+       aft as (select *, case when v_gross = 0 then 0 else round(cum * v_after / v_gross, 2) end as after_to,
+                      case when v_gross = 0 then 0 else round((cum - line_total) * v_after / v_gross, 2) end as after_from from run),
+       x as (select *, after_to - after_from as after_line,
+                    case when v_after = 0 then 0 else round(after_to * v_sub / v_after, 2) - round(after_from * v_sub / v_after, 2) end as net_line from aft),
+       upd as (update purchase_order_lines_mf l set net = x.net_line, net_thb = round(x.net_line * p.fx_rate, 2) from x where l.id = x.id)
+  select coalesce(sum(round(line_total * (quantity - cancelled_quantity) / quantity, 2)), 0),
+         coalesce(sum(round(after_line * (quantity - cancelled_quantity) / quantity, 2)), 0),
+         coalesce(sum(round(net_line * (quantity - cancelled_quantity) / quantity, 2)), 0)
+    into v_open_gross, v_open_after, v_open_sub from x;
+  v_vat := case p.vat_mode when 'exclusive' then round(v_open_sub * p.vat_rate / 100, 2) when 'inclusive' then v_open_after - v_open_sub else 0 end;
+  update purchase_orders_mf set gross_amount = v_open_gross, subtotal = v_open_sub, vat_amount = v_vat, total = v_open_sub + v_vat where id = p_id;
 end $$;
 
 -- Write the header and the lines of a draft, or of the next revision of an issued PO (then supplier, origin, currency and the
@@ -437,6 +459,7 @@ declare
   n purchase_orders_mf%rowtype;
   e jsonb;
   l purchase_order_lines_mf%rowtype;
+  was purchase_order_lines_mf%rowtype; -- the line as it is stored
   c project_costs_mf%rowtype;
   v_no int := 0;
   v_ids uuid[] := '{}';
@@ -504,6 +527,7 @@ begin
         raise exception 'รายการในใบสั่งซื้อไม่ตรงกับที่บันทึกไว้ กรุณาโหลดหน้าใหม่' using errcode = 'P0001';
       end if;
     end if;
+    was := l;
     l.cost_id := nullif(e->>'cost_id', '')::uuid;
     l.outside_reason := case when l.cost_id is null then left(nullif(btrim(coalesce(e->>'outside_reason', '')), ''), 500) end;
     l.basis := coalesce(e->>'basis', 'quantity');
@@ -515,6 +539,11 @@ begin
     end if;
     if l.basis not in ('quantity', 'amount') or l.route not in ('stock', 'site', 'service') then
       raise exception 'รายการที่ %: ข้อมูลไม่ถูกต้อง', v_no using errcode = 'P0001';
+    end if;
+    -- what was cancelled is a number of the old unit: in another unit it would be another quantity
+    if was.cancelled_quantity > 0 and (l.basis <> was.basis or lower(btrim(coalesce(l.unit, ''))) <> lower(btrim(coalesce(was.unit, '')))) then
+      raise exception 'รายการที่ %: เปลี่ยนหน่วยหรือวิธีคิดราคาไม่ได้ เพราะยกเลิกไปแล้ว % %', v_no, trim_scale(was.cancelled_quantity), coalesce(was.unit, '') using errcode = 'P0001',
+        hint = 'ยกเลิกยอดค้างของรายการนี้ แล้วเพิ่มรายการใหม่ด้วยหน่วยใหม่';
     end if;
     if l.basis = 'amount' and l.route = 'stock' then
       raise exception 'รายการที่ %: งานเหมาส่งเข้าคลังไม่ได้', v_no using errcode = 'P0001';
@@ -541,11 +570,14 @@ begin
       if l.plan_quantity <= 0 then
         raise exception 'รายการที่ %: จำนวนตามแผนที่ครอบคลุมต้องมากกว่า 0', v_no using errcode = 'P0001';
       end if;
-      -- a different unit is never guessed, also when it is 1 to 1
-      if l.basis = 'quantity' and coalesce(e->>'factor_confirmed', '') <> 'true'
-         and lower(btrim(coalesce(l.unit, ''))) = lower(btrim(coalesce(c.unit, ''))) and l.plan_quantity <> l.quantity then
+      -- The same unit: the same quantity, whatever the caller confirms. The one exception is a line that a change of the plan moved
+      -- here with another quantity (mf_move_purchases, only on an issued PO): its next revisions may keep or correct that.
+      if l.basis = 'quantity' and lower(btrim(coalesce(l.unit, ''))) = lower(btrim(coalesce(c.unit, ''))) and l.plan_quantity <> l.quantity
+         and (p.issued_at is not null and coalesce(e->>'factor_confirmed', '') = 'true' and was.basis = 'quantity' and was.cost_id = l.cost_id
+                  and lower(btrim(coalesce(was.unit, ''))) = lower(btrim(coalesce(l.unit, ''))) and was.plan_quantity <> was.quantity) is not true then
         raise exception 'รายการที่ %: หน่วยเดียวกับแผน แต่จำนวนไม่เท่ากัน', v_no using errcode = 'P0001';
       end if;
+      -- a different unit is never guessed, also when it is 1 to 1
       if l.basis = 'quantity' and coalesce(e->>'factor_confirmed', '') <> 'true'
          and lower(btrim(coalesce(l.unit, ''))) <> lower(btrim(coalesce(c.unit, ''))) then
         raise exception 'รายการที่ %: หน่วย "%" ไม่ตรงกับแผน "%" ต้องยืนยันว่าเท่ากับกี่หน่วยของแผน', v_no, coalesce(l.unit, '-'), coalesce(c.unit, '-') using errcode = 'P0001';
@@ -650,6 +682,68 @@ begin
   return p;
 end $$;
 
+-- Change the type of a project file (its row is locked by the caller). The one place with the rules of a change, for the documents tab
+-- and for a file that becomes the paper of a PO.
+create or replace function mf_change_document_type(d project_documents_mf, p_doc_type text, p_reason text) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_used boolean;
+  v_block text;
+  v_cleared uuid;
+  v_discarded int := 0;
+begin
+  if mf_document_purchases(d.id) is not null then
+    raise exception 'เปลี่ยนประเภทไม่ได้ เพราะใช้เป็นเอกสารของใบสั่งซื้อ %', mf_document_purchases(d.id) using errcode = 'P0001', hint = 'ยกเลิกใบสั่งซื้อนั้นก่อน แล้วจึงเปลี่ยนประเภท';
+  end if;
+  if p_doc_type in ('purchase_order', 'supplier_bill') and exists (select 1 from document_extractions_mf
+       where document_id = d.id and method = 'ai' and status = 'pending' and created_at > now() - interval '15 minutes') then
+    raise exception 'กำลังอ่านเอกสาร "%" ด้วย AI อยู่ รอให้อ่านเสร็จก่อน แล้วลองอีกครั้ง', d.file_name using errcode = 'P0001';
+  end if;
+  if p_doc_type in ('supplier_quote', 'purchase_order', 'supplier_bill') then
+    -- sales quotations imported from or linked to this document must all be void
+    select string_agg(distinct format('%s Rev.%s', q.doc_no, q.revision_no), ', ') into v_block
+      from quotations_mf q
+     where q.status <> 'void'
+       and (q.id = d.quotation_id
+            or q.id in (select x.quotation_id from document_extractions_mf x where x.document_id = d.id and x.quotation_id is not null));
+    if v_block is not null then
+      raise exception 'เปลี่ยนเป็นเอกสารฝั่งต้นทุนไม่ได้ เพราะยังมีใบเสนอราคาขายจากเอกสารนี้ที่ใช้งานอยู่: %', v_block
+        using errcode = 'P0001', hint = 'ยกเลิกใบเสนอราคาขายนั้น (หรือยกเลิกการผูก) ก่อน แล้วจึงเปลี่ยนประเภท';
+    end if;
+  end if;
+  if d.doc_type = 'supplier_quote' then
+    select string_agg(distinct s.supplier_name || coalesce(' · ' || s.doc_no, ''), ', ') into v_block
+      from supplier_quotes_mf s
+     where s.status <> 'void' and s.document_id = d.id;
+    if v_block is not null then
+      raise exception 'เปลี่ยนประเภทไม่ได้ เพราะยังมีราคา Supplier จากเอกสารนี้ที่ใช้งานอยู่: %', v_block
+        using errcode = 'P0001', hint = 'ยกเลิกราคา Supplier นั้นก่อน แล้วจึงเปลี่ยนประเภท';
+    end if;
+  end if;
+
+  v_used := d.quotation_id is not null
+            or exists (select 1 from document_extractions_mf where document_id = d.id and status = 'applied');
+  if v_used and btrim(coalesce(p_reason, '')) = '' then
+    raise exception 'เอกสารนี้เคยใช้นำเข้าหรือผูกใบเสนอราคาแล้ว ต้องระบุเหตุผลในการเปลี่ยนประเภท' using errcode = 'P0001';
+  end if;
+
+  if p_doc_type in ('supplier_quote', 'purchase_order', 'supplier_bill') and d.quotation_id is not null then
+    v_cleared := d.quotation_id; -- void (checked above); the link stays in the history below
+  end if;
+  update document_extractions_mf set status = 'discarded'
+   where document_id = d.id and method = 'ai' and status = 'extracted';
+  get diagnostics v_discarded = row_count;
+
+  update project_documents_mf
+     set doc_type = p_doc_type, quotation_id = case when v_cleared is null then quotation_id else null end
+   where id = d.id;
+  insert into project_document_events_mf (document_id, action, actor, detail)
+  values (d.id, 'type_changed', auth.uid(),
+          jsonb_strip_nulls(jsonb_build_object('from', d.doc_type, 'to', p_doc_type,
+            'reason', nullif(btrim(coalesce(p_reason, '')), ''), 'unlinked_quotation_id', v_cleared,
+            'discarded_reads', nullif(v_discarded, 0))));
+end $$;
+
 -- a project file used as a PO: only a PO or "other" file of this project; "other" becomes a PO file, with history
 create or replace function mf_po_file(p_document uuid, p_project uuid) returns text
 language plpgsql security definer set search_path = public as $$
@@ -666,18 +760,16 @@ begin
     raise exception 'เอกสาร "%" ไม่ใช่ใบสั่งซื้อ', d.file_name using errcode = 'P0001', hint = 'เปลี่ยนประเภทเอกสารในแท็บเอกสารก่อน ถ้าเลือกประเภทผิด';
   end if;
   if d.doc_type = 'other' then
-    update project_documents_mf set doc_type = 'purchase_order' where id = d.id;
-    insert into project_document_events_mf (document_id, action, actor, detail)
-    values (d.id, 'type_changed', auth.uid(), jsonb_build_object('from', 'other', 'to', 'purchase_order', 'reason', 'ใช้เป็นเอกสารของใบสั่งซื้อ'));
+    perform mf_change_document_type(d, 'purchase_order', 'ใช้เป็นเอกสารของใบสั่งซื้อ');
   end if;
   return d.sha256;
 end $$;
 
--- which POs in force use this project file
+-- which POs in force use this project file, now or in an earlier revision
 create or replace function mf_document_purchases(p_document uuid) returns text
 language sql stable security definer set search_path = public as $$
-  select string_agg(distinct d.doc_no, ', ') from supplier_documents_mf d join purchase_orders_mf p on p.source_document_id = d.id
-   where d.document_id = p_document and d.voided_at is null and p.status <> 'void'
+  select string_agg(distinct d.doc_no, ', ') from supplier_document_files_mf f join supplier_documents_mf d on d.id = f.supplier_document_id join purchase_orders_mf p on p.source_document_id = d.id
+   where f.document_id = p_document and d.voided_at is null and p.status <> 'void'
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -820,10 +912,10 @@ begin
     v_reason := mf_po_reason(v_issues, p_reason);
     v_sha := mf_po_file(p.document_id, p.project_id);
     for i in 1..5 loop -- again only when the same paper was recorded elsewhere at this very moment
-      perform 1 from supplier_documents_mf d where d.voided_at is null and (d.sha256 = v_sha
+      perform 1 from supplier_documents_mf d where d.voided_at is null and (d.id in (select f.supplier_document_id from supplier_document_files_mf f where f.sha256 = v_sha and f.active)
          or (d.supplier_id = p.supplier_id and d.kind = 'po' and lower(regexp_replace(d.doc_no, '\s', '', 'g')) = lower(regexp_replace(p.doc_no, '\s', '', 'g')))) order by d.id for update;
       v_same := 0;
-      for o in select * from supplier_documents_mf d where d.voided_at is null and (d.sha256 = v_sha
+      for o in select * from supplier_documents_mf d where d.voided_at is null and (d.id in (select f.supplier_document_id from supplier_document_files_mf f where f.sha256 = v_sha and f.active)
          or (d.supplier_id = p.supplier_id and d.kind = 'po' and lower(regexp_replace(d.doc_no, '\s', '', 'g')) = lower(regexp_replace(p.doc_no, '\s', '', 'g')))) order by d.id loop
         select x.id, j.project_code into v_used from purchase_orders_mf x join projects_mf j on j.id = x.project_id where x.source_document_id = o.id and x.status <> 'void';
         if v_used.id is not null or o.kind <> 'po' then
@@ -834,12 +926,20 @@ begin
           v_source := o.id; -- exactly the same paper, free again
         else
           update supplier_documents_mf set voided_at = now(), voided_by = auth.uid(), void_reason = 'บันทึกเอกสารนี้ใหม่ในใบสั่งซื้ออื่น' where id = o.id;
+          update supplier_document_files_mf set active = false where supplier_document_id = o.id;
         end if;
         v_same := v_same + 1;
       end loop;
       exit when v_source is not null;
-      insert into supplier_documents_mf (supplier_id, kind, doc_no, doc_date, currency, total, document_id, sha256, created_by)
-      values (p.supplier_id, 'po', p.doc_no, p.doc_date, p.currency, p.source_total, p.document_id, v_sha, auth.uid()) on conflict do nothing returning id into v_source;
+      begin
+        insert into supplier_documents_mf (supplier_id, kind, doc_no, doc_date, currency, total, document_id, sha256, created_by)
+        values (p.supplier_id, 'po', p.doc_no, p.doc_date, p.currency, p.source_total, p.document_id, v_sha, auth.uid()) returning id into v_source;
+        if v_sha is not null then
+          insert into supplier_document_files_mf (supplier_document_id, sha256, document_id, created_by) values (v_source, v_sha, p.document_id, auth.uid());
+        end if;
+      exception when unique_violation then
+        v_source := null;
+      end;
       exit when v_source is not null;
     end loop;
     if v_source is null then
@@ -910,6 +1010,10 @@ begin
     end if;
     begin
       update supplier_documents_mf set doc_date = v_date, total = v_total, document_id = v_doc, sha256 = v_sha where id = o.id;
+      if v_sha is not null then -- the earlier files stay with this original
+        insert into supplier_document_files_mf (supplier_document_id, sha256, document_id, created_by) values (o.id, v_sha, v_doc, auth.uid())
+          on conflict (supplier_document_id, sha256) do nothing;
+      end if;
     exception when unique_violation then
       raise exception 'ไฟล์ที่เลือกเป็นของเอกสาร Supplier ใบอื่นแล้ว' using errcode = 'P0001';
     end;
@@ -1302,10 +1406,6 @@ create or replace function set_project_document_type(p_id uuid, p_doc_type text,
 language plpgsql security definer set search_path = public as $$
 declare
   d project_documents_mf%rowtype;
-  v_used boolean;
-  v_block text;
-  v_cleared uuid;
-  v_discarded int := 0;
 begin
   perform mf_require_quotation_admin();
   if p_doc_type is null or p_doc_type not in ('sales_quote', 'supplier_quote', 'purchase_order', 'supplier_bill', 'other') then
@@ -1322,52 +1422,7 @@ begin
     raise exception 'เอกสารนี้ถูกเก็บถาวร นำกลับมาก่อนจึงเปลี่ยนประเภทได้' using errcode = 'P0001';
   end if;
 
-  if mf_document_purchases(p_id) is not null then
-    raise exception 'เปลี่ยนประเภทไม่ได้ เพราะใช้เป็นเอกสารของใบสั่งซื้อ %', mf_document_purchases(p_id) using errcode = 'P0001', hint = 'ยกเลิกใบสั่งซื้อนั้นก่อน แล้วจึงเปลี่ยนประเภท';
-  end if;
-  if p_doc_type in ('supplier_quote', 'purchase_order', 'supplier_bill') then
-    -- sales quotations imported from or linked to this document must all be void
-    select string_agg(distinct format('%s Rev.%s', q.doc_no, q.revision_no), ', ') into v_block
-      from quotations_mf q
-     where q.status <> 'void'
-       and (q.id = d.quotation_id
-            or q.id in (select x.quotation_id from document_extractions_mf x where x.document_id = d.id and x.quotation_id is not null));
-    if v_block is not null then
-      raise exception 'เปลี่ยนเป็นเอกสารฝั่งต้นทุนไม่ได้ เพราะยังมีใบเสนอราคาขายจากเอกสารนี้ที่ใช้งานอยู่: %', v_block
-        using errcode = 'P0001', hint = 'ยกเลิกใบเสนอราคาขายนั้น (หรือยกเลิกการผูก) ก่อน แล้วจึงเปลี่ยนประเภท';
-    end if;
-  end if;
-  if d.doc_type = 'supplier_quote' then
-    select string_agg(distinct s.supplier_name || coalesce(' · ' || s.doc_no, ''), ', ') into v_block
-      from supplier_quotes_mf s
-     where s.status <> 'void' and s.document_id = d.id;
-    if v_block is not null then
-      raise exception 'เปลี่ยนประเภทไม่ได้ เพราะยังมีราคา Supplier จากเอกสารนี้ที่ใช้งานอยู่: %', v_block
-        using errcode = 'P0001', hint = 'ยกเลิกราคา Supplier นั้นก่อน แล้วจึงเปลี่ยนประเภท';
-    end if;
-  end if;
-
-  v_used := d.quotation_id is not null
-            or exists (select 1 from document_extractions_mf where document_id = d.id and status = 'applied');
-  if v_used and btrim(coalesce(p_reason, '')) = '' then
-    raise exception 'เอกสารนี้เคยใช้นำเข้าหรือผูกใบเสนอราคาแล้ว ต้องระบุเหตุผลในการเปลี่ยนประเภท' using errcode = 'P0001';
-  end if;
-
-  if p_doc_type in ('supplier_quote', 'purchase_order', 'supplier_bill') and d.quotation_id is not null then
-    v_cleared := d.quotation_id; -- void (checked above); the link stays in the history below
-  end if;
-  update document_extractions_mf set status = 'discarded'
-   where document_id = d.id and method = 'ai' and status = 'extracted';
-  get diagnostics v_discarded = row_count;
-
-  update project_documents_mf
-     set doc_type = p_doc_type, quotation_id = case when v_cleared is null then quotation_id else null end
-   where id = p_id;
-  insert into project_document_events_mf (document_id, action, actor, detail)
-  values (p_id, 'type_changed', auth.uid(),
-          jsonb_strip_nulls(jsonb_build_object('from', d.doc_type, 'to', p_doc_type,
-            'reason', nullif(btrim(coalesce(p_reason, '')), ''), 'unlinked_quotation_id', v_cleared,
-            'discarded_reads', nullif(v_discarded, 0))));
+  perform mf_change_document_type(d, p_doc_type, p_reason);
   return jsonb_build_object('id', p_id, 'doc_type', p_doc_type, 'changed', true);
 end $$;
 
@@ -1417,6 +1472,7 @@ begin
                            'mf_po_reason(jsonb, text)',
                            'mf_lock_purchasing(uuid)',
                            'mf_lock_po(uuid, int)',
+                           'mf_change_document_type(project_documents_mf, text, text)',
                            'mf_po_file(uuid, uuid)',
                            'mf_document_purchases(uuid)',
                            'mf_move_purchases(uuid, jsonb)'] loop

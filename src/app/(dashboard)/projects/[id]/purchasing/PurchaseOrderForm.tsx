@@ -25,11 +25,19 @@ type Line = {
   unit_price: string;
   route: PoRoute;
   cancelled: number;
+  // quantity = plan_quantity as last said: another quantity keeps this proportion
+  rate: Rate | null;
+  saved: Rate | null; // the same, of the issued line that is being revised
+  rateOk: boolean; // the admin confirmed another conversion than that one
 };
+type Rate = { quantity: number; plan: number };
 type CostOption = Pick<PlanCost, "id" | "description" | "unit"> & { plan?: PlanCost; left: number };
 export type PoFile = { id: string; file_name: string };
 
 const str = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(Number(v)));
+// what `quantity` covers of the plan at that conversion, as the database keeps it (3 decimals); "" while it can't be said
+const scaled = (r: Rate | null, quantity: string) => (r && Number(quantity) > 0 ? String(Math.round(((r.plan * Number(quantity)) / r.quantity) * 1000) / 1000) : "");
+const rateOf = (quantity: string, plan: string): Rate | null => (Number(quantity) > 0 && Number(plan) > 0 ? { quantity: Number(quantity), plan: Number(plan) } : null);
 const newKey = () => Math.random().toString(36).slice(2);
 
 // A draft (new or saved), or the next revision of an issued PO. A draft counts nothing until it is issued on the next page.
@@ -57,13 +65,14 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
     key: newKey(), cost_id: c.id, outside_reason: "", basis: "quantity", description: c.description, unit: c.unit ?? "", quantity: Number(c.left_quantity) > 0 ? str(c.left_quantity) : "", plan_quantity: "", ownPlan: false,
     // the plan is before VAT, so it isn't a price that includes it
     unit_price: h.vat_mode === "inclusive" ? "" : planPrice(c, h.currency),
-    route: c.source_type === "labour" || c.source_type === "transport" ? "service" : "site", cancelled: 0,
+    route: c.source_type === "labour" || c.source_type === "transport" ? "service" : "site", cancelled: 0, rate: null, saved: null, rateOk: false,
   });
   const [lines, setLines] = useState<Line[]>(() =>
     po
       ? po.lines.map((l) => ({
           key: l.id, id: l.id, cost_id: l.cost_id ?? "", outside_reason: l.outside_reason ?? "", basis: l.basis, description: l.description, unit: l.unit ?? "", quantity: str(l.quantity), plan_quantity: str(l.plan_quantity),
           ownPlan: l.basis === "quantity" && !!l.cost_id && sameUnit(l.unit, l.cost_unit) && Number(l.plan_quantity) !== Number(l.quantity), unit_price: str(l.unit_price), route: l.route, cancelled: Number(l.cancelled_quantity),
+          rate: rateOf(str(l.quantity), str(l.plan_quantity)), saved: po.status === "issued" ? rateOf(str(l.quantity), str(l.plan_quantity)) : null, rateOk: false,
         }))
       : costs.filter((c) => c.id === preselect).map(fromPlan)
   );
@@ -76,6 +85,10 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
   for (const l of po?.lines ?? []) if (l.cost_id && !options.some((o) => o.id === l.cost_id)) options.push({ id: l.cost_id, description: `${firstLine(l.cost_description ?? "")} (ไม่นับในแผนแล้ว)`, unit: l.cost_unit, left: 0 });
   const optionOf = (id: string) => options.find((o) => o.id === id);
   const asksPlan = (l: Line) => !!l.cost_id && (l.basis === "amount" || l.ownPlan || !sameUnit(l.unit, optionOf(l.cost_id)?.unit));
+
+  // a revision that changes the conversion itself (or the work a lump sum covers): for the whole line, so it is confirmed
+  const rateBefore = (l: Line) => (!l.saved || !asksPlan(l) ? "" : l.basis === "amount" ? str(l.saved.plan) : scaled(l.saved, l.quantity));
+  const rateChanged = (l: Line) => { const b = rateBefore(l); return b !== "" && Number(l.plan_quantity) > 0 && Number(l.plan_quantity) !== Number(b); };
 
   const setHead = (patch: Partial<typeof h>) => { setError(""); setH((x) => ({ ...x, ...patch })); };
   const setLine = (key: string, patch: Partial<Line>) => { setError(""); setLines((all) => all.map((l) => (l.key === key ? { ...l, ...patch } : l))); };
@@ -97,6 +110,7 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
       if (l.basis === "quantity" && !l.unit_price.trim()) return `${at}ต้องระบุราคาต่อหน่วย`;
       if (!l.cost_id && !l.outside_reason.trim()) return `${at}รายการนอกแผนต้องมีเหตุผล`;
       if (asksPlan(l) && !(Number(l.plan_quantity) > 0)) return `${at}ระบุว่าเท่ากับกี่ ${optionOf(l.cost_id)?.unit || "หน่วย"} ของแผน`;
+      if (rateChanged(l) && !l.rateOk) return `${at}ยืนยันว่าเปลี่ยนจำนวนที่ครอบคลุมของแผน`;
     }
     if (revising && !reason.trim()) return "ต้องระบุเหตุผลที่แก้ใบสั่งซื้อ";
     return "";
@@ -171,7 +185,7 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
                     <p className="min-w-0 text-sm">
                       <span className="font-bold text-ink">{i + 1}. {cost ? firstLine(cost.description) : "นอกแผน"}</span>
                       {cost && <span className="block text-xs text-muted">แผนเหลือให้สั่ง {formatQty(cost.left)} {cost.unit ?? ""}{cost.plan && ` · ราคาในแผน ${formatBaht(Number(cost.plan.amount_thb) / Number(cost.plan.quantity))} ต่อ ${cost.unit || "หน่วย"} ก่อน VAT`}</span>}
-                      {l.cancelled > 0 && <span className="block text-xs text-[#8f5c05]">ยกเลิกไปแล้ว {formatQty(l.cancelled)} {l.unit}</span>}
+                      {l.cancelled > 0 && <span className="block text-xs text-[#8f5c05]">ยกเลิกไปแล้ว {formatQty(l.cancelled)} {l.unit} · เปลี่ยนหน่วยไม่ได้ ถ้าต้องการหน่วยอื่น ให้ยกเลิกยอดค้างแล้วเพิ่มรายการใหม่</span>}
                     </p>
                     {!(revising && l.id) && <button type="button" onClick={() => setLines((all) => all.filter((x) => x.key !== l.key))} className="min-h-[44px] shrink-0 text-sm font-semibold text-[#b2433d] hover:underline md:min-h-8" aria-label={`เอารายการที่ ${i + 1} ออก`}>เอาออก</button>}
                   </div>
@@ -182,21 +196,21 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
                     </div>
                     <div className="lg:col-span-3">
                       <label htmlFor={id("basis")} className={label}>คิดราคา</label>
-                      <select id={id("basis")} value={l.basis} onChange={(e) => { const basis = e.target.value as PoBasis; setLine(l.key, { basis, quantity: "", plan_quantity: "", ownPlan: false, unit: basis === "amount" ? "งาน" : cost?.unit ?? l.unit, route: basis === "amount" && l.route === "stock" ? "service" : l.route }); }} disabled={l.cancelled > 0} className={`${control} mt-1`}>
+                      <select id={id("basis")} value={l.basis} onChange={(e) => { const basis = e.target.value as PoBasis; setLine(l.key, { basis, quantity: "", plan_quantity: "", rate: null, saved: null, ownPlan: false, unit: basis === "amount" ? "งาน" : cost?.unit ?? l.unit, route: basis === "amount" && l.route === "stock" ? "service" : l.route }); }} disabled={l.cancelled > 0} className={`${control} mt-1`}>
                         <option value="quantity">ตามจำนวน</option>
                         <option value="amount">เหมาทั้งงาน</option>
                       </select>
                     </div>
                     <div className="lg:col-span-2">
                       <label htmlFor={id("qty")} className={label}>{amount ? "มูลค่างาน *" : "จำนวน *"}</label>
-                      {/* another unit: what it covers of the plan was said for the old quantity, so it is asked again */}
-                      <input id={id("qty")} inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value, ...(asksPlan(l) && !amount ? { plan_quantity: "" } : {}) })} className={`${control} mt-1`} />
+                      {/* another unit: what it covers of the plan follows at the same conversion. A lump sum: another price is the same work */}
+                      <input id={id("qty")} inputMode="decimal" value={l.quantity} onChange={(e) => setLine(l.key, { quantity: e.target.value, ...(asksPlan(l) && !amount ? { plan_quantity: scaled(l.rate, e.target.value), rateOk: false } : {}) })} className={`${control} mt-1`} />
                     </div>
                     {!amount && (
                       <>
                         <div className="lg:col-span-2">
                           <label htmlFor={id("unit")} className={label}>หน่วย</label>
-                          <input id={id("unit")} value={l.unit} maxLength={40} onChange={(e) => setLine(l.key, { unit: e.target.value, plan_quantity: "", ownPlan: false })} className={`${control} mt-1`} />
+                          <input id={id("unit")} value={l.unit} maxLength={40} disabled={l.cancelled > 0} onChange={(e) => setLine(l.key, { unit: e.target.value, plan_quantity: "", rate: null, saved: null, ownPlan: false })} className={`${control} mt-1`} />
                         </div>
                         <div className="lg:col-span-2">
                           <label htmlFor={id("price")} className={label}>ราคาต่อหน่วย *</label>
@@ -215,8 +229,14 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
                         <label htmlFor={id("plan")} className={`${label} block`}>
                           {amount ? "งานนี้ครอบคลุม" : `${l.quantity || "จำนวนนี้"} ${l.unit || "หน่วย"} เท่ากับ`}กี่ {cost?.unit || "หน่วย"} ของแผน *
                         </label>
-                        <input id={id("plan")} inputMode="decimal" value={l.plan_quantity} onChange={(e) => setLine(l.key, { plan_quantity: e.target.value })} className={`${control} mt-1 sm:max-w-[220px]`} />
-                        <p className="mt-1 text-xs text-muted">{amount ? "ใช้บอกว่างานในแผนเหลือให้สั่งอีกเท่าไร" : `หน่วยไม่ตรงกับแผน (${cost?.unit || "ไม่ระบุ"}) ระบบไม่แปลงให้เอง`}</p>
+                        <input id={id("plan")} inputMode="decimal" value={l.plan_quantity} onChange={(e) => setLine(l.key, { plan_quantity: e.target.value, rate: rateOf(l.quantity, e.target.value) ?? l.rate, rateOk: false })} className={`${control} mt-1 sm:max-w-[220px]`} />
+                        <p className="mt-1 text-xs text-muted">{amount ? "ใช้บอกว่างานในแผนเหลือให้สั่งอีกเท่าไร" : `หน่วยไม่ตรงกับแผน (${cost?.unit || "ไม่ระบุ"}) ${l.rate ? "ระบบคำนวณตามอัตราที่ระบุไว้ ตรวจก่อนบันทึก" : "ระบุครั้งแรก แล้วระบบจะปรับตามจำนวนให้"}`}</p>
+                        {rateChanged(l) && (
+                          <label className="mt-2 flex min-h-[44px] cursor-pointer items-center gap-2.5 text-sm text-[#8f5c05]">
+                            <input type="checkbox" checked={l.rateOk} onChange={(e) => setLine(l.key, { rateOk: e.target.checked })} className="h-5 w-5 shrink-0" />
+                            <span>ยืนยันเปลี่ยนจาก {formatQty(rateBefore(l))} เป็น {formatQty(l.plan_quantity)} {cost?.unit ?? ""} ของแผน มีผลทั้งรายการ{l.cancelled > 0 ? " รวมส่วนที่ยกเลิกแล้ว" : ""}</span>
+                          </label>
+                        )}
                       </div>
                     )}
                     {!l.cost_id && (
@@ -249,7 +269,7 @@ export function PurchaseOrderForm({ projectId, costs, suppliers, files, po, pres
             })}
             {costs.length === 0 && <li className="px-4 py-3 text-sm text-muted">ยังไม่มีต้นทุนที่นับอยู่ในแผน</li>}
             <li className="px-4 py-2">
-              <button type="button" onClick={() => add({ key: newKey(), cost_id: "", outside_reason: "", basis: "quantity", description: "", unit: "", quantity: "", plan_quantity: "", ownPlan: false, unit_price: "", route: "site", cancelled: 0 })} className={btnSecondary}>+ รายการนอกแผน</button>
+              <button type="button" onClick={() => add({ key: newKey(), cost_id: "", outside_reason: "", basis: "quantity", description: "", unit: "", quantity: "", plan_quantity: "", ownPlan: false, unit_price: "", route: "site", cancelled: 0, rate: null, saved: null, rateOk: false })} className={btnSecondary}>+ รายการนอกแผน</button>
             </li>
           </ul>
         </details>

@@ -323,6 +323,138 @@ async function file(p, type = "purchase_order", sha = (++fileNo).toString(16).pa
   await expectError("E21 an unknown type: refused", () => rpc("register_project_document", p.id, "x.pdf", "application/pdf", 10, "f".repeat(64), "nonsense", null, null), /ประเภทเอกสาร/);
 }
 
+// --------------------------------------------------------------------------- Codex review round 1
+{ // P1-01: whatever is cancelled, discount and VAT never go below zero and the parts add up
+  const p = await plain("R1");
+  const out = (quantity, unit_price) => ({ description: "ของ", quantity: String(quantity), unit: "ใบ", unit_price: String(unit_price), outside_reason: "x" });
+  const sums = async (x3) => { const v3 = await po(x3); return { v3, c: ["gross_amount", "subtotal", "vat_amount", "total"].map((k) => Math.round(v3[k] * 100)), com: Math.round(v3.committed_thb * 100) }; };
+  const a = await make(p.id, H(S, { vat_mode: "inclusive", discount_amount: "0.01" }), [out(1, "0.01"), out(1, "0.01")]);
+  await cancel(a.id, (await po(a.id)).lines[1].id, 1);
+  const r = await sums(a.id);
+  record("X1 the case of the review: 0.01 + VAT 0 = 0.01, not VAT -0.01", r.c.join(" ") === "1 1 0 1", r.c);
+  let seed = 11, bad = null, steps = 0;
+  const rnd = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let i = 0; i < 70 && !bad; i++) {
+    const mode = ["inclusive", "inclusive", "exclusive", "none"][rnd(4)], rate = mode === "none" ? "0" : ["7", "10", "0", "100", "6.25"][rnd(5)];
+    const lines = Array.from({ length: 1 + rnd(5) }, () => out([1, 2, 3, 0.5, 0.333, 7][rnd(6)], (rnd(3) ? rnd(30) : rnd(100000)) / 100));
+    const gross = lines.reduce((n, l) => n + Math.floor(Math.round(l.quantity * 1000) * Math.round(l.unit_price * 100) / 1000), 0);
+    const t = await make(p.id, H(S, { vat_mode: mode, vat_rate: rate, discount_amount: (rnd(gross + 1) / 100).toFixed(2) }), lines);
+    for (let k = 0; k < 4 && !bad; k++) {
+      const { v3, c: [g, sub, vat, tot], com } = await sums(t.id);
+      const all = v3.lines.every((l) => Number(l.cancelled_quantity) === 0), net = v3.lines.reduce((n, l) => n + Math.round(l.net * 100), 0);
+      const after = Math.round(v3.lines.reduce((n, l) => n + Math.round(l.line_total * 100), 0) - v3.discount_amount * 100);
+      if (vat < 0 || sub < 0 || g < (mode === "inclusive" ? tot : sub) || sub + vat !== tot || com !== sub || v3.lines.some((l) => l.net < 0 || Number(l.net) > Number(l.line_total))
+        || (all && (net !== sub || (mode === "inclusive" ? tot !== after : sub !== after)))) bad = { mode, rate, v3 };
+      steps++;
+      const open = v3.lines.filter((l) => Number(l.open_quantity) > 0), l = open[rnd(open.length)];
+      const n = rnd(2) ? Number(l.open_quantity) : Math.max(0.001, Math.floor(l.open_quantity * 500) / 1000);
+      if (open.length === 1 && n === Number(l.open_quantity)) break;
+      await cancel(t.id, l.id, n);
+    }
+    await kill(t.id);
+  }
+  record(`X2 70 random POs, ${steps} states: gross >= after discount >= before VAT >= 0, VAT >= 0, parts add up, committed = before VAT`, !bad && steps > 120, bad ?? steps);
+}
+{ // P1-02: a file becomes a PO file only under the rules of the documents tab
+  const p = await plain("R2");
+  const E = (no, f, x2 = {}) => H(S, { origin: "external", doc_no: no, doc_date: "2026-12-01", source_total: "107", document_id: f, ...x2 });
+  const line = [{ description: "ของ", quantity: "1", unit: "ใบ", unit_price: "100", outside_reason: "x" }];
+  const type = async (f) => (await q(db, "select doc_type from project_documents_mf where id = $1", [f]))[0].doc_type;
+  const extraction = async (f, method, status, quotation = null, age = "0") => { await as(db, "postgres"); const r = (await q(db, `insert into document_extractions_mf (document_id, method, status, quotation_id, created_at) values ($1, $2, $3, $4, now() - $5::interval) returning id`, [f, method, status, quotation, age]))[0].id; await as(db, ADMIN); return r; };
+  const f = await file(p.id, "other"), sold = await rpc("save_quotation_draft", null, p.id, "จากไฟล์", { doc_no: "QT-FILE", vat_mode: "none", discount_amount: "0" }, [{ description: "งาน", quantity: "1", unit_price: "5" }]);
+  await extraction(f.id, "excel", "applied", sold.id);
+  await rpc("link_project_document", f.id, sold.id);
+  await rpc("link_project_document", f.id, null); // unlinked, the sales quotation is still in use
+  const d1 = await save(p.id, E("X2-1", f.id), line);
+  await expectError("X3 issue with the file of a sales quotation in use: refused, it says which", () => issue(d1), /QT-FILE/);
+  record("X4 nothing changed: type, draft, no original", (await type(f.id)) === "other" && (await po(d1.id)).status === "draft" && (await q(db, "select count(*) n from supplier_documents_mf where doc_no = 'X2-1'"))[0].n == 0);
+  const o = await make(p.id, E("X2-2", null), line), ox = await po(o.id);
+  await expectError("X5 the same through a revision: refused", () => revise(o.id, again(ox, { document_id: f.id }), ox.lines.map((l) => same(l))), /QT-FILE/);
+  await rpc("void_quotation", sold.id, "ไม่ใช้");
+  record("X6 once that quotation is void it can be issued", (await issue(d1)).doc_no === "X2-1" && (await type(f.id)) === "purchase_order");
+  const f2 = await file(p.id, "other"), read = await extraction(f2.id, "ai", "extracted"), run = await extraction(f2.id, "ai", "pending");
+  const d2 = await save(p.id, E("X2-3", f2.id), line);
+  await expectError("X7 a read by AI is running: wait", () => issue(d2), /ด้วย AI/);
+  await expectError("X8 the same in the documents tab", () => rpc("set_project_document_type", f2.id, "supplier_bill", "x"), /ด้วย AI/);
+  await as(db, "postgres");
+  await q(db, "update document_extractions_mf set created_at = now() - interval '16 minutes' where id = $1", [run]);
+  await as(db, ADMIN);
+  await issue(d2);
+  const ev = (await q(db, "select detail from project_document_events_mf where document_id = $1", [f2.id]))[0]?.detail;
+  record("X9 a read that never ended doesn't block; the unused result is set aside, with history", (await q(db, "select status from document_extractions_mf where id = $1", [read]))[0].status === "discarded" && ev?.discarded_reads === 1 && ev.to === "purchase_order", ev);
+}
+{ // P1-03 + P2-03: the file of an earlier revision is still that paper; a void PO keeps the paper it had
+  const p = await plain("R3"), p2 = await plain("R3b");
+  const E = (no, f, x2 = {}) => H(S, { origin: "external", doc_no: no, doc_date: "2026-12-01", source_total: "107", document_id: f, ...x2 });
+  const line = [{ description: "ของ", quantity: "1", unit: "ใบ", unit_price: "100", outside_reason: "x" }];
+  const A = await file(p.id), B = await file(p.id);
+  const a = await make(p.id, E("X3-A", A.id), line), ax = await po(a.id);
+  await revise(a.id, again(ax, { document_id: B.id }), ax.lines.map((l) => same(l)));
+  const here = await save(p.id, E("X3-B", A.id), line), A2 = await file(p2.id, "purchase_order", A.sha), there = await save(p2.id, E("X3-C", A2.id), line);
+  await expectError("X10 the file of Rev. 0 under another number, same project: refused", () => issue(here), /X3-A/);
+  await expectError("X11 and in another project", () => issue(there), /X3-A ในโปรเจกต์/);
+  await expectError("X12 the old file can't be archived while that PO is in force", () => rpc("archive_project_document", A.id, "x"), /X3-A/);
+  const o = await make(p.id, E("X3-D", null), line), ox = await po(o.id);
+  await expectError("X13 nor be put on another PO by a revision", () => revise(o.id, again(ox, { document_id: A.id }), ox.lines.map((l) => same(l))), /ใบอื่นแล้ว/);
+  const bx = await po(a.id);
+  await revise(a.id, again(bx, { document_id: A.id }), bx.lines.map((l) => same(l)));
+  await revise(a.id, again(await po(a.id), { document_id: B.id }), bx.lines.map((l) => same(l)));
+  record("X14 its own PO may go back to it and forth again", (await po(a.id)).document_id === B.id);
+  const last = await po(a.id);
+  await kill(a.id);
+  const again2 = await make(p.id, E("X3-A", B.id), line), a2 = await po(again2.id); // exactly the same paper: the same original
+  await as(db, "postgres");
+  record("X15 after the void the same paper is the same original", (await q(db, "select count(distinct source_document_id) n from purchase_orders_mf where id = any($1)", [[a.id, again2.id]]))[0].n == 1);
+  await as(db, ADMIN);
+  const C = await file(p.id);
+  await revise(again2.id, again(a2, { document_id: C.id, doc_date: "2026-12-24", source_total: "214" }), a2.lines.map((l) => same(l, { quantity: "2" })));
+  const dead = await po(a.id), list = (await buy(p.id)).orders.find((k) => k.id === a.id);
+  record("X16 the void PO still shows its own date, total and file", ["doc_no", "doc_date", "source_total", "document_id", "file_name"].every((k) => j(dead[k]) === j(last[k]) && j(list[k]) === j(last[k])) && dead.status === "void", [dead, last].map((k) => [k.doc_date, k.source_total, k.file_name]));
+  record("X17 and the one in force the new ones", (({ doc_date, source_total, document_id }) => doc_date === "2026-12-24" && Number(source_total) === 214 && document_id === C.id)(await po(again2.id)));
+  await expectError("X18 the old files are still taken by that original", () => issue(here), /X3-A/);
+  await kill(again2.id);
+  record("X19 void again: an old file is free for another paper", (await issue(here)).doc_no === "X3-B");
+  await expectError("X20 and then taken by that one", () => issue(there), /X3-B/);
+}
+{ // P1-04, P2-01, P2-02: units
+  const p = await plain("R4");
+  const [k, k2, k3] = await add(p.id, [cost("ชิ้นงาน", 40, 25, { unit: "ชิ้น" }), cost("ค่าแรง", 30, 900, { unit: "คน-วัน" }), cost("อีกทาง", 40, 30, { unit: "ชิ้น" })], "value", [p.line]);
+  const box = (n, plan, x2 = {}) => L(k, n, 100, { unit: "กล่อง", plan_quantity: String(plan), factor_confirmed: true, ...x2 });
+  const used = async (c = k) => Number((await buy(p.id)).costs.find((z) => z.id === c)?.used);
+  const a = await make(p.id, H(S), [box(2, 20)]);
+  await cancel(a.id, (await po(a.id)).lines[0].id, 1);
+  let ax = await po(a.id);
+  const was = [await used(), ax.total];
+  await expectError("X21 another unit after a part was cancelled: refused", () => revise(a.id, again(ax), [same(ax.lines[0], { unit: "ชิ้น", quantity: "20", plan_quantity: "20" })]), /เปลี่ยนหน่วย.*ยกเลิกไปแล้ว 1 กล่อง/);
+  await expectError("X22 or a lump sum", () => revise(a.id, again(ax), [same(ax.lines[0], { basis: "amount", quantity: "200", unit: "งาน", route: "service", factor_confirmed: true })]), /เปลี่ยนหน่วยหรือวิธีคิดราคาไม่ได้/);
+  record("X23 nothing changed: 10 still ordered", was[0] === 10 && (await used()) === 10 && (await po(a.id)).total === was[1]);
+  await revise(a.id, again(ax), [same(ax.lines[0], { quantity: "3", plan_quantity: "30", factor_confirmed: true })]);
+  record("X24 the quantity can change in the same unit: 2 boxes open = 20", (await used()) === 20);
+  const b = await make(p.id, H(S), [box(1, 4)]), bx = await po(b.id);
+  await revise(b.id, again(bx), [same(bx.lines[0], { unit: "ชิ้น", quantity: "4", plan_quantity: "4" })]);
+  record("X25 with nothing cancelled the unit can change", (await po(b.id)).lines[0].unit === "ชิ้น" && (await used()) === 24);
+  await expectError("X26 the same unit, other quantity, 'confirmed', on a draft: refused", () => save(p.id, H(S), [L(k, 3, 25, { unit: " ชิ้น ", plan_quantity: "12", factor_confirmed: true })]), /จำนวนไม่เท่ากัน/);
+  await expectError("X27 or with no unit on a cost without one", async () => { const [n] = await add(p.id, [cost("ไม่มีหน่วย", 5, 1, { unit: "" })], "value", [p.line]); await save(p.id, H(S), [L(n, 3, 1, { unit: "", plan_quantity: "1", factor_confirmed: true })]); }, /จำนวนไม่เท่ากัน/);
+  const cx = await po(b.id);
+  await expectError("X28 or on a revision of an ordinary line", () => revise(b.id, again(cx), [same(cx.lines[0], { quantity: "3", plan_quantity: "12", factor_confirmed: true })]), /จำนวนไม่เท่ากัน/);
+  await expectError("X29 or on a line added by a revision", () => revise(b.id, again(cx), [same(cx.lines[0]), L(k, 3, 25, { unit: "ชิ้น", plan_quantity: "12", factor_confirmed: true })]), /จำนวนไม่เท่ากัน/);
+  await expectError("X30 the unit of a cost in a draft can't change under it", async () => {
+    await save(p.id, H(S), [L(k3, 3, 30, { unit: "ชิ้น" })]);
+    await rpc("update_project_cost", k3, (await costing(p.id)).costs.find((z) => z.id === k3).version, cost("อีกทาง", 40, 30, { unit: "กล่อง" }), "value", [{ line_id: p.line.line_id }], (await costing(p.id)).cost_revision);
+  }, /ฉบับร่าง/);
+  // the exception: a line that a change of the plan moved here
+  const m = await make(p.id, H(S), [L(k3, 6, 30, { unit: "ชิ้น" })]), ml = (await po(m.id)).lines[0].id;
+  await rpc("move_purchases_and_remove_cost", k3, "ไม่ใช้", (await costing(p.id)).cost_revision, [{ line_id: ml, to_cost_id: k, plan_quantity: "3" }], id());
+  let mx = await po(m.id);
+  record("X31 moved: 6 pieces now cover 3 of the other cost", Number(mx.lines[0].plan_quantity) === 3 && (await used()) === 27);
+  await expectError("X32 its revision without confirming: refused", () => revise(m.id, again(mx), [same(mx.lines[0], { unit_price: "31" })]), /จำนวนไม่เท่ากัน/);
+  await revise(m.id, again(mx), [same(mx.lines[0], { quantity: "8", plan_quantity: "4", factor_confirmed: true })]);
+  record("X33 confirmed: the move is kept", (await used()) === 28);
+  const w = await make(p.id, H(S), [L(k2, 13500, 1, { basis: "amount", plan_quantity: "15", unit: "งาน", route: "service" })]), wx = await po(w.id);
+  await revise(w.id, again(wx), [same(wx.lines[0], { quantity: "15000" })]);
+  record("X34 a lump sum with another value covers the same work", (await used(k2)) === 15);
+}
+
 // --------------------------------------------------------------------------- lifecycle limits
 {
   const p = await plain("Z");
@@ -340,14 +472,14 @@ async function file(p, type = "purchase_order", sha = (++fileNo).toString(16).pa
 
 // --------------------------------------------------------------------------- rights: read from the catalogue, so a forgotten one shows
 await as(db, "postgres");
-const TABLES = ["request_log_mf", "purchase_counters_mf", "suppliers_mf", "supplier_documents_mf", "purchase_orders_mf", "purchase_order_lines_mf", "purchase_order_versions_mf", "purchase_events_mf"];
+const TABLES = ["request_log_mf", "purchase_counters_mf", "supplier_document_files_mf", "suppliers_mf", "supplier_documents_mf", "purchase_orders_mf", "purchase_order_lines_mf", "purchase_order_versions_mf", "purchase_events_mf"];
 const newTables = (await q(db, "select relname, relrowsecurity r from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace")).filter((t) => !s0.some((y) => y.k.startsWith(`c ${t.relname}.`)));
 record("P1 the new tables are the expected ones, RLS on", newTables.length === TABLES.length && newTables.every((t) => t.r && TABLES.includes(t.relname)), newTables);
 const grants = await q(db, "select table_name t, grantee g, privilege_type p from information_schema.table_privileges where table_name = any($1) and grantee in ('anon', 'authenticated', 'service_role', 'PUBLIC')", [TABLES]);
-record("P2 the only right on them: the signed-in user may SELECT (rows: admin only)", grants.every((g) => g.g === "authenticated" && g.p === "SELECT" && !["request_log_mf", "purchase_counters_mf"].includes(g.t)) && grants.length === 6, grants);
+record("P2 the only right on them: the signed-in user may SELECT (rows: admin only)", grants.every((g) => g.g === "authenticated" && g.p === "SELECT" && !["request_log_mf", "purchase_counters_mf", "supplier_document_files_mf"].includes(g.t)) && grants.length === 6, grants);
 const fns = (await q(db, `select p.proname n, p.prosecdef d, p.prorettype::regtype::text t, has_function_privilege('anon', p.oid, 'execute') a, has_function_privilege('authenticated', p.oid, 'execute') u, has_function_privilege('service_role', p.oid, 'execute') s, p.proconfig::text c from pg_proc p where pronamespace = 'public'::regnamespace`)).filter((f) => !had.includes(f.n));
 const APP = ["save_supplier", "save_purchase_order", "issue_purchase_order", "revise_purchase_order", "cancel_po_remaining", "void_purchase_order", "move_purchases_and_choose_option", "move_purchases_and_remove_cost", "move_purchases_and_save_cost_set", "get_project_purchasing", "get_purchase_order"];
-record("P3 new functions: none for anon or the service role, only the app's own for a signed-in user", fns.length === 35 && fns.every((f) => !f.a && !f.s && f.u === APP.includes(f.n) && /search_path/.test(f.c)), fns.filter((f) => f.a || f.s || f.u !== APP.includes(f.n)).map((f) => f.n).concat(fns.length));
+record("P3 new functions: none for anon or the service role, only the app's own for a signed-in user", fns.length === 36 && fns.every((f) => !f.a && !f.s && f.u === APP.includes(f.n) && /search_path/.test(f.c)), fns.filter((f) => f.a || f.s || f.u !== APP.includes(f.n)).map((f) => f.n).concat(fns.length));
 const calls = [["save_supplier", [null, null, { name: "x" }, id()]], ["save_purchase_order", [P.id, null, null, H(S), [], id()]], ["issue_purchase_order", [o1.id, 1, "x", id()]], ["revise_purchase_order", [o1.id, 1, {}, [], "x", id()]], ["cancel_po_remaining", [x2.lines[0].id, 1, "1", "x", id()]], ["void_purchase_order", [o1.id, 1, "x", id()]], ["move_purchases_and_choose_option", [id(), 1, 1, [], id()]], ["move_purchases_and_remove_cost", [K, "x", 1, [], id()]], ["move_purchases_and_save_cost_set", [P.id, null, 1, "x", [], 1, [], id()]], ["get_project_purchasing", [P.id]], ["get_purchase_order", [o1.id]]];
 for (const [who, name] of [[STAFF, "staff"], [OUTSIDER, "an account outside the allowlist"], ["anon", "anon"]]) {
   await as(db, who);
